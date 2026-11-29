@@ -18,13 +18,7 @@ export const DIAPER_TYPES = {
 export const URINE_COLORS = [
   // Urine is always recorded as this one; its swatch is the report's urine colour.
   { value: 'pale', label: 'Clear / pale', swatch: '#40BBC9' },
-  { value: 'yellow', label: 'Light yellow', swatch: '#F5DC6B' },
-  { value: 'dark', label: 'Dark yellow', swatch: '#C99300',
-    warn: 'Dark urine can be a sign of dehydration. Offer feeds, and tell the doctor if it continues.' },
-  { value: 'orange', label: 'Orange / pink crystals', swatch: '#E58B4E',
-    warn: "Orange-pink 'brick dust' can appear in the first days. After the first week, or with few wet diapers, tell the doctor." },
-  { value: 'red', label: 'Red / blood', swatch: '#D2455F',
-    warn: 'Red urine or blood in the diaper: contact the doctor.' },
+  
 ];
 
 export const STOOL_COLORS = [
