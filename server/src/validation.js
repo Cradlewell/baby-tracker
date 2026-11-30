@@ -81,3 +81,6 @@ export function maskEmail(email) {
   const [local, domain] = email.split('@');
   return `${local.slice(0, 2)}${'*'.repeat(Math.max(3, local.length - 2))}@${domain}`;
 }
+
+// A family as the app sees it: the phone number masked.
+export const publicClient = (c) => ({ id: c.id, name: c.name, phoneMasked: maskPhone(c.phone) });

@@ -4,7 +4,7 @@ import { issueOtp, verifyOtp } from '../otp.js';
 import { requireAuth, requireNurse, setSessionClient, hasClientAccess, grantClientAccess, markClientOpened } from '../sessions.js';
 import { ApiError, notFound, forbidden, conflict, badRequest } from '../errors.js';
 import { config } from '../config.js';
-import { requirePhone, requireOtp, requireEmail, maskPhone, maskEmail } from '../validation.js';
+import { requirePhone, requireOtp, requireEmail, maskPhone, maskEmail, publicClient } from '../validation.js';
 import { limiter } from '../rateLimit.js';
 
 // Clients are shared by all nurses: one nurse serves many clients, so a client is opened by
@@ -25,7 +25,6 @@ async function findClient(phone) {
   return rows[0];
 }
 
-const publicClient = (c) => ({ id: c.id, name: c.name, phoneMasked: maskPhone(c.phone) });
 
 // Where a family's access code is emailed: the parent's own account email when they have signed
 // up (Google or a password, so it is theirs), otherwise the email confirmed for this family.

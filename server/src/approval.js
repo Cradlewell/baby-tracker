@@ -1,8 +1,8 @@
 import { authDb } from './db.js';
 import { config } from './config.js';
 import { sendEmail } from './email.js';
+import { escapeHtml } from './html.js';
 
-const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 const expiredEmail = (name, days) => ({
   subject: 'Your Cradlewell nurse sign-up has expired',

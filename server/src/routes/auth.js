@@ -9,7 +9,7 @@ import {
 } from '../sessions.js';
 import { ApiError, badRequest, conflict, notFound, unauthorized, forbidden } from '../errors.js';
 import {
-  requireEmail, requireName, requirePhone, requireNewPassword, requireOtp, maskPhone, requireRole,
+  requireEmail, requireName, requirePhone, requireNewPassword, requireOtp, maskPhone, requireRole, publicClient,
 } from '../validation.js';
 import { limiter } from '../rateLimit.js';
 import crypto from 'node:crypto';
@@ -30,7 +30,6 @@ async function findUserByEmail(email) {
 }
 
 const publicUser = (u) => ({ id: u.id, fullName: u.full_name, email: u.email, phone: u.phone, role: u.role, google: !!u.google_sub });
-const publicClient = (c) => ({ id: c.id, name: c.name, phoneMasked: maskPhone(c.phone) });
 const ROLE_NAME = { nurse: 'Nurse', client: 'Parent' };
 
 // A nurse who signed up in the app waits for the admin's approval before logging in.
@@ -40,7 +39,7 @@ function requireApproved(user) {
   if (user.role !== 'nurse') return;
   if (user.approval_status === 'pending') throw forbidden('approval_pending', PENDING_MESSAGE);
   if (user.approval_status === 'rejected') {
-    throw forbidden('approval_rejected', 'This nurse account was not approved. For help, write to care@cradlewell.com.');
+    throw forbidden('approval_rejected', 'This nurse account is not active. For help, write to care@cradlewell.com.');
   }
 }
 
@@ -409,6 +408,6 @@ authRouter.get('/me', requireAuth, async (req, res) => {
     await setSessionClient(req.auth.sessionId, null);
     row = null;
   }
-  if (row) client = { id: row.id, name: row.name, phoneMasked: maskPhone(row.phone) };
+  if (row) client = publicClient(row);
   res.json({ user: req.auth.user, client });
 });

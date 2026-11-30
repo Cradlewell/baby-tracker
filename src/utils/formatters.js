@@ -142,3 +142,15 @@ export function calcAge(dob) {
 export function uid() {
   return Math.random().toString(36).slice(2) + Date.now().toString(36);
 }
+
+// The password rule, the same as the server's: 8 to 72 characters with a letter and a number.
+// Returns what to fix, or '' when the password is fine.
+export function passwordProblem(pw) {
+  if (pw.length < 8) return 'Use at least 8 characters.';
+  if (pw.length > 72) return 'Use at most 72 characters.';
+  if (!/[A-Za-z]/.test(pw) || !/\d/.test(pw)) return 'Use at least one letter and one number.';
+  return '';
+}
+
+// Seconds left on a code, as m:ss.
+export const countdown = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;

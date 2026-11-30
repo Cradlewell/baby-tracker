@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { passwordProblem } from '../utils/formatters';
 import { APPROVAL_NOTICE } from '../constants/app';
 import { View } from 'react-native';
 
@@ -12,9 +13,8 @@ function validate(f) {
   if (f.fullName.trim().length < 2) e.fullName = 'Enter your full name.';
   if (f.phone.replace(/\D/g, '').length < 8) e.phone = 'Enter a valid phone number.';
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(f.email.trim())) e.email = 'Enter a valid email address.';
-  if (f.password.length < 8) e.password = 'At least 8 characters.';
-  else if (f.password.length > 72) e.password = 'At most 72 characters.';
-  else if (!/[A-Za-z]/.test(f.password) || !/\d/.test(f.password)) e.password = 'Use at least one letter and one number.';
+  const pw = passwordProblem(f.password);
+  if (pw) e.password = pw;
   if (f.confirmPassword !== f.password) e.confirmPassword = 'Passwords do not match.';
   return e;
 }

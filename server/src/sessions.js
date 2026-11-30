@@ -41,13 +41,14 @@ export async function requireAuth(req, _res, next) {
   if (!match) return next(unauthorized('not_logged_in', 'Please log in.'));
 
   const [rows] = await authDb.query(
-    `SELECT s.id, s.user_id, s.client_id, u.full_name, u.email, u.phone, u.role, u.verification_status, u.google_sub
+    `SELECT s.id, s.user_id, s.client_id, u.full_name, u.email, u.phone, u.role, u.verification_status, u.google_sub, u.approval_status
        FROM sessions s JOIN users u ON u.id = s.user_id
       WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > now()`,
     [hashToken(match[1])]
   );
   const s = rows[0];
-  if (!s || s.verification_status !== 'verified') {
+  // A nurse the admin deactivated (or never approved) is logged out everywhere.
+  if (!s || s.verification_status !== 'verified' || (s.role === 'nurse' && s.approval_status !== 'approved')) {
     return next(unauthorized('session_expired', 'Your session has ended. Please log in again.'));
   }
   authDb.query('UPDATE sessions SET last_used_at = now() WHERE id = ?', [s.id]).catch(() => {});

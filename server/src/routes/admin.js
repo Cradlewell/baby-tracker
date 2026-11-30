@@ -5,11 +5,10 @@ import bcrypt from 'bcryptjs';
 import { authDb, clientsDb } from '../db.js';
 import { config } from '../config.js';
 import { createSession, revokeSession, requireAuth, indiaDate } from '../sessions.js';
-import crypto from 'node:crypto';
-import { unauthorized, forbidden, badRequest, notFound, conflict } from '../errors.js';
+import { unauthorized, forbidden, notFound } from '../errors.js';
 import { sendEmail } from '../email.js';
+import { escapeHtml } from '../html.js';
 import { removeExpiredRequests } from '../approval.js';
-import { requireName, requirePhone, requireEmail, maskPhone } from '../validation.js';
 import { limiter } from '../rateLimit.js';
 
 // The admin dashboard: a web page (/admin) and the read-only numbers it shows (/admin/api).
@@ -24,7 +23,6 @@ export const adminRouter = Router();
 const isAdmin = (role) => role === 'admin';
 
 const DAY = 86400000;
-const WEEKS = 12;
 
 adminRouter.post('/login', limiter('admin-login', 10), async (req, res) => {
   const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
@@ -53,32 +51,20 @@ adminRouter.post('/logout', async (req, res) => {
 
 const ms = (d) => (d ? new Date(d).getTime() : 0);
 const iso = (d) => (d ? new Date(d).toISOString() : null);
-// Monday of the week (India time) that a YYYY-MM-DD day falls in.
-function weekOf(day) {
-  const d = new Date(`${day}T00:00:00Z`);
-  const back = (d.getUTCDay() + 6) % 7;
-  return new Date(d.getTime() - back * DAY).toISOString().slice(0, 10);
-}
-const dayStr = (v) => (v instanceof Date ? v.toISOString().slice(0, 10) : String(v).slice(0, 10));
-
-async function lastActiveByUser() {
-  const [rows] = await authDb.query(
-    'SELECT user_id, MAX(COALESCE(last_used_at, created_at)) AS last FROM sessions GROUP BY user_id'
-  );
-  return new Map(rows.map((r) => [Number(r.user_id), r.last]));
-}
-
-async function visitsSince(days) {
-  const from = indiaDate(Date.now() - days * DAY);
-  const [rows] = await clientsDb.query(
-    'SELECT user_id, client_id, visit_date FROM client_visits WHERE visit_date >= ?', [from]
-  );
-  return rows.map((r) => ({ user: Number(r.user_id), client: Number(r.client_id), day: dayStr(r.visit_date) }));
-}
-
 // Client ID shown to the admin: CW-C-0001.
 const clientCode = (id) => `CW-C-${String(id).padStart(4, '0')}`;
 const ACTIVE_ACCESS = 'revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())';
+
+// Activity log: every change an admin makes in the dashboard.
+async function logAction(req, action, detail) {
+  await clientsDb.query('INSERT INTO admin_actions (admin_id, admin_name, action, detail) VALUES (?, ?, ?, ?)',
+    [req.auth.userId, req.auth.user.fullName || 'Admin', action, detail]);
+}
+const who = (u) => `${u.full_name} (${u.email})`;
+async function familyLabel(clientId) {
+  const [[c]] = await clientsDb.query('SELECT name FROM clients WHERE id = ?', [clientId]);
+  return `${c?.name || 'Removed family'} (${clientCode(clientId)})`;
+}
 
 async function nurseNames(ids) {
   if (!ids.length) return new Map();
@@ -88,49 +74,16 @@ async function nurseNames(ids) {
 
 adminRouter.get('/overview', async (_req, res) => {
   await removeExpiredRequests();
-  const [[users], [[fam]], [[bab]], [records], visits, lastActive] = await Promise.all([
+  const [[users], [[fam]], [[bab]], [pairs], [crashes], [[newFamilies]]] = await Promise.all([
     authDb.query("SELECT id, role, full_name, email, phone, created_at, approval_status FROM users WHERE verification_status = 'verified'"),
     clientsDb.query('SELECT COUNT(*) AS n FROM clients'),
     clientsDb.query('SELECT COUNT(*) AS n FROM babies'),
-    clientsDb.query(
-      `SELECT (created_at AT TIME ZONE 'Asia/Kolkata')::date AS day, COUNT(*) AS n FROM monitoring_records
-        WHERE created_at > now() - make_interval(days => ?) GROUP BY day`, [WEEKS * 7 + 7]
-    ),
-    visitsSince(WEEKS * 7 + 7),
-    lastActiveByUser(),
-  ]);
-  const parents = users.filter((u) => u.role === 'client');
-  const now = Date.now();
-  const activeIn = (days) => parents.filter((p) => now - ms(lastActive.get(Number(p.id))) < days * DAY).length;
-
-  // The last 12 weeks, Monday to Sunday (India time), oldest first.
-  const thisWeek = weekOf(indiaDate());
-  const weeks = [];
-  for (let i = WEEKS - 1; i >= 0; i--) {
-    const start = new Date(new Date(`${thisWeek}T00:00:00Z`).getTime() - i * 7 * DAY).toISOString().slice(0, 10);
-    weeks.push({ week: start, visits: 0, families: new Set(), nurses: new Set(), records: 0 });
-  }
-  const byWeek = new Map(weeks.map((w) => [w.week, w]));
-  for (const v of visits) {
-    const w = byWeek.get(weekOf(v.day));
-    if (w) { w.visits += 1; w.families.add(v.client); w.nurses.add(v.user); }
-  }
-  for (const r of records) {
-    const w = byWeek.get(weekOf(dayStr(r.day)));
-    if (w) w.records += Number(r.n);
-  }
-  const out = weeks.map((w) => ({ week: w.week, visits: w.visits, families: w.families.size, nurses: w.nurses.size, records: w.records }));
-
-  const [[pairs], [crashes]] = await Promise.all([
-    clientsDb.query(`SELECT DISTINCT client_id, user_id FROM client_access WHERE ${ACTIVE_ACCESS}`),
+    clientsDb.query(`SELECT DISTINCT client_id FROM client_access WHERE ${ACTIVE_ACCESS}`),
     authDb.query('SELECT COUNT(*) AS n FROM crash_reports WHERE created_at > now() - make_interval(days => 7)'),
+    clientsDb.query('SELECT COUNT(*) AS n FROM clients WHERE created_at > now() - make_interval(days => 7)'),
   ]);
-  const assisted = new Set(pairs.map((p) => Number(p.client_id)));
-  const [[newFamilies]] = await clientsDb.query('SELECT COUNT(*) AS n FROM clients WHERE created_at > now() - make_interval(days => 7)');
-
   res.json({
-    care: { nurseAssisted: assisted.size, selfTracking: Math.max(0, Number(fam.n) - assisted.size) },
-    assignedNurses: new Set(pairs.map((p) => Number(p.user_id))).size,
+    care: { nurseAssisted: pairs.length, selfTracking: Math.max(0, Number(fam.n) - pairs.length) },
     pendingNurses: users.filter((u) => u.role === 'nurse' && u.approval_status === 'pending')
       .map((u) => ({
         id: Number(u.id), name: u.full_name, email: u.email, phone: u.phone, signedUp: iso(u.created_at),
@@ -141,55 +94,48 @@ adminRouter.get('/overview', async (_req, res) => {
     totals: {
       // Play Store installs aren't visible to the server; every account made in the app is.
       appUsers: users.filter((u) => u.role === 'nurse' || u.role === 'client').length,
-      nurses: users.filter((u) => u.role === 'nurse' && u.approval_status === 'approved').length,
-      parents: parents.length,
       families: Number(fam.n),
       babies: Number(bab.n),
-      activeParents7: activeIn(7),
-      activeParents30: activeIn(30),
-      visitsThisWeek: out[out.length - 1].visits,
-      visitsLastWeek: out[out.length - 2].visits,
-      recordsThisWeek: out[out.length - 1].records,
     },
-    weeks: out,
-    generatedAt: new Date().toISOString(),
-  });
-});
-
-adminRouter.get('/nurses', async (_req, res) => {
-  const [[nurses], [access], visits, lastActive] = await Promise.all([
-    authDb.query("SELECT id, full_name, email, phone, created_at FROM users WHERE role = 'nurse' AND verification_status = 'verified'"),
-    clientsDb.query('SELECT user_id, COUNT(*) AS n FROM client_access WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()) GROUP BY user_id'),
-    visitsSince(30),
-    lastActiveByUser(),
-  ]);
-  const families = new Map(access.map((a) => [Number(a.user_id), Number(a.n)]));
-  const week = indiaDate(Date.now() - 6 * DAY);
-  res.json({
-    nurses: nurses.map((n) => {
-      const mine = visits.filter((v) => v.user === Number(n.id));
-      return {
-        id: n.id, name: n.full_name, email: n.email, phone: n.phone, joined: iso(n.created_at),
-        lastActive: iso(lastActive.get(Number(n.id))),
-        families: families.get(Number(n.id)) || 0,
-        visits7: mine.filter((v) => v.day >= week).length,
-        visits30: mine.length,
-        lastVisit: mine.reduce((a, v) => (v.day > a ? v.day : a), '') || null,
-      };
-    }),
   });
 });
 
 adminRouter.get('/families', async (_req, res) => {
-  const [[clients], [babies], [lastRec], [access], visits, [pairs], [babyRows]] = await Promise.all([
+  const [[clients], [lastRec], [pairs], [babyRows], [vaccines], [contacts]] = await Promise.all([
     clientsDb.query('SELECT id, name, phone, email, user_id, created_at FROM clients'),
-    clientsDb.query('SELECT client_id, COUNT(*) AS n FROM babies GROUP BY client_id'),
-    clientsDb.query('SELECT b.client_id, MAX(r.updated_at) AS last, COUNT(*) AS n FROM monitoring_records r JOIN babies b ON b.id = r.baby_id GROUP BY b.client_id'),
-    clientsDb.query('SELECT client_id, COUNT(*) AS n FROM client_access WHERE revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now()) GROUP BY client_id'),
-    visitsSince(30),
+    // tracked: when the family last logged an entry; days7: India-time days with an entry, today and the 6 days before.
+    clientsDb.query(
+      `SELECT b.client_id, MAX(r.created_at) AS tracked,
+              COUNT(DISTINCT (r.created_at AT TIME ZONE 'Asia/Kolkata')::date)
+                FILTER (WHERE (r.created_at AT TIME ZONE 'Asia/Kolkata')::date >= ?::date) AS days7
+         FROM monitoring_records r JOIN babies b ON b.id = r.baby_id GROUP BY b.client_id`,
+      [indiaDate(Date.now() - 6 * DAY)]
+    ),
     clientsDb.query(`SELECT client_id, user_id FROM client_access WHERE ${ACTIVE_ACCESS}`),
     clientsDb.query('SELECT id, client_id, name FROM babies ORDER BY position DESC, created_at'),
+    clientsDb.query(
+      `SELECT b.id AS baby_id, b.client_id, b.name AS baby, r.data->>'name' AS name, r.data->>'dueDate' AS due,
+              r.data->>'completed' = 'true' AS given
+         FROM monitoring_records r JOIN babies b ON b.id = r.baby_id
+        WHERE r.record_type = 'vaccination' AND r.data->>'dueDate' IS NOT NULL`
+    ),
+    clientsDb.query('SELECT DISTINCT ON (client_id) id, client_id, admin_name, created_at FROM family_contacts ORDER BY client_id, created_at DESC'),
   ]);
+  const contactOf = new Map(contacts.map((c) => [Number(c.client_id), { id: Number(c.id), by: c.admin_name, at: iso(c.created_at) }]));
+  // Overdue: not marked given and 1 to 60 days late (India time), oldest first. Older ones are
+  // usually given but never ticked. A baby with vaccines due and none ever ticked is reported as
+  // "not being recorded" instead, so a parent who doesn't use the vaccine list isn't a wall of alerts.
+  const today = indiaDate(); const oldest = indiaDate(Date.now() - 60 * DAY);
+  const anyGiven = new Set(vaccines.filter((v) => v.given).map((v) => v.baby_id));
+  const overdue = new Map(); const notRecorded = new Map();
+  const push = (m, k, v) => { if (!m.has(k)) m.set(k, []); if (!m.get(k).includes(v)) m.get(k).push(v); };
+  for (const v of vaccines.sort((x, y) => ms(x.due) - ms(y.due))) {
+    const t = ms(v.due);
+    if (v.given || !t || indiaDate(t) >= today) continue;
+    const cid = Number(v.client_id);
+    if (!anyGiven.has(v.baby_id)) push(notRecorded, cid, v.baby);
+    else if (indiaDate(t) >= oldest) push(overdue, cid, { baby: v.baby, name: v.name || 'Vaccine', due: new Date(t).toISOString() });
+  }
   const nurses = await nurseNames([...new Set(pairs.map((p) => Number(p.user_id)))]);
   const nursesOf = (cid) => pairs.filter((p) => Number(p.client_id) === cid)
     .map((p) => ({ id: Number(p.user_id), name: nurses.get(Number(p.user_id))?.name || `#${p.user_id}` }));
@@ -197,78 +143,18 @@ adminRouter.get('/families', async (_req, res) => {
   const parentIds = clients.map((c) => c.user_id).filter(Boolean);
   const [parents] = parentIds.length ? await authDb.query('SELECT id, email FROM users WHERE id IN (?)', [parentIds]) : [[]];
   const parentEmail = new Map(parents.map((p) => [Number(p.id), p.email]));
-  const count = (rows) => new Map(rows.map((r) => [Number(r.client_id), r]));
-  const b = count(babies); const l = count(lastRec); const a = count(access);
+  const l = new Map(lastRec.map((r) => [Number(r.client_id), r]));
   res.json({
     families: clients.map((c) => ({
       id: c.id, code: clientCode(c.id), name: c.name, phone: c.phone, created: iso(c.created_at),
       babyList: babiesOf(Number(c.id)),
       assignedNurses: nursesOf(Number(c.id)),
-      parentAccount: c.user_id ? parentEmail.get(Number(c.user_id)) || null : null,
       email: (c.user_id && parentEmail.get(Number(c.user_id))) || c.email || null,
-      babies: Number(b.get(Number(c.id))?.n || 0),
-      records: Number(l.get(Number(c.id))?.n || 0),
-      lastRecord: iso(l.get(Number(c.id))?.last),
-      nurses: Number(a.get(Number(c.id))?.n || 0),
-      visits30: visits.filter((v) => v.client === Number(c.id)).length,
-    })),
-  });
-});
-
-adminRouter.get('/parents', async (_req, res) => {
-  const [[parents], lastActive] = await Promise.all([
-    authDb.query("SELECT id, full_name, email, phone, google_sub, created_at FROM users WHERE role = 'client' AND verification_status = 'verified'"),
-    lastActiveByUser(),
-  ]);
-  const ids = parents.map((p) => p.id);
-  const [[fams], [written]] = ids.length ? await Promise.all([
-    clientsDb.query('SELECT c.user_id, c.name, (SELECT COUNT(*) FROM babies b WHERE b.client_id = c.id) AS babies FROM clients c WHERE c.user_id IN (?)', [ids]),
-    clientsDb.query('SELECT updated_by, COUNT(*) AS n FROM monitoring_records WHERE updated_by IN (?) AND updated_at > now() - make_interval(days => 7) GROUP BY updated_by', [ids]),
-  ]) : [[[]], [[]]];
-  const fam = new Map(fams.map((f) => [Number(f.user_id), f]));
-  const wrote = new Map(written.map((w) => [Number(w.updated_by), Number(w.n)]));
-  const now = Date.now();
-  res.json({
-    parents: parents.map((p) => {
-      const last = lastActive.get(Number(p.id));
-      return {
-        id: p.id, name: p.full_name, email: p.email, phone: p.phone, joined: iso(p.created_at),
-        google: !!p.google_sub,
-        family: fam.get(Number(p.id))?.name || null,
-        babies: Number(fam.get(Number(p.id))?.babies || 0),
-        lastActive: iso(last),
-        active7: now - ms(last) < 7 * DAY,
-        entries7: wrote.get(Number(p.id)) || 0,
-      };
-    }),
-  });
-});
-
-// Which nurse can open which family (they entered the parent's code), with their latest work there.
-adminRouter.get('/assignments', async (_req, res) => {
-  const [[rows], visits] = await Promise.all([
-    clientsDb.query(
-      `SELECT a.user_id, a.client_id, a.granted_at, a.opened_at, c.name AS client_name,
-              (SELECT MAX(r.updated_at) FROM monitoring_records r JOIN babies b ON b.id = r.baby_id
-                WHERE b.client_id = a.client_id AND r.updated_by = a.user_id) AS last_entry
-         FROM client_access a JOIN clients c ON c.id = a.client_id
-        WHERE a.revoked_at IS NULL AND (a.expires_at IS NULL OR a.expires_at > now())`
-    ),
-    visitsSince(30),
-  ]);
-  const nurses = await nurseNames([...new Set(rows.map((r) => Number(r.user_id)))]);
-  res.json({
-    assignments: rows.map((r) => ({
-      nurseId: Number(r.user_id),
-      nurse: nurses.get(Number(r.user_id))?.name || `#${r.user_id}`,
-      nurseEmail: nurses.get(Number(r.user_id))?.email || '',
-      clientId: Number(r.client_id),
-      clientCode: clientCode(r.client_id),
-      client: r.client_name,
-      since: iso(r.granted_at),
-      lastOpened: iso(r.opened_at),
-      lastEntry: iso(r.last_entry),
-      visits30: visits.filter((v) => v.user === Number(r.user_id) && v.client === Number(r.client_id)).length,
+      lastTracked: iso(l.get(Number(c.id))?.tracked),
+      days7: Number(l.get(Number(c.id))?.days7 || 0),
+      overdueVaccines: overdue.get(Number(c.id)) || [],
+      vaccinesNotRecorded: notRecorded.get(Number(c.id)) || [],
+      lastContact: contactOf.get(Number(c.id)) || null,
     })),
   });
 });
@@ -284,46 +170,6 @@ adminRouter.get('/families/:id/babies/:babyId/records', async (req, res) => {
   const records = {};
   for (const r of rows) (records[r.record_type] ||= []).push(parse(r.data));
   res.json({ baby: { ...(parse(baby.details) || {}), id: baby.id, name: baby.name }, records });
-});
-
-// Quick action: register a family (a nurse then opens it with the parent's emailed code).
-adminRouter.post('/clients', async (req, res) => {
-  const name = requireName(req.body?.name);
-  const phone = requirePhone(req.body?.phone);
-  const email = req.body?.email ? requireEmail(req.body.email) : null;
-  try {
-    const [r] = await clientsDb.query('INSERT INTO clients (name, phone, email, email_trusted) VALUES (?, ?, ?, ?) RETURNING id', [name, phone, email, !!email]);
-    res.status(201).json({ id: r.insertId, code: clientCode(r.insertId), name, phoneMasked: maskPhone(phone) });
-  } catch (err) {
-    if (err.code === '23505') throw conflict('client_exists', 'A family with this phone number is already registered.');
-    throw err;
-  }
-});
-
-// Quick action: create a nurse account. The password is made here and shown to the admin once,
-// to pass on to the nurse (who can change it in the app).
-function newPassword() {
-  const abc = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  const pick = () => Array.from({ length: 4 }, () => abc[crypto.randomInt(abc.length)]).join('');
-  return `${pick()}-${pick()}-${pick()}-${pick()}`;
-}
-adminRouter.post('/nurses', async (req, res) => {
-  const name = requireName(req.body?.name);
-  const email = requireEmail(req.body?.email);
-  const phone = requirePhone(req.body?.phone);
-  const [taken] = await authDb.query(
-    "SELECT email, phone FROM users WHERE (email = ? OR phone = ?) AND verification_status = 'verified'", [email, phone]
-  );
-  if (taken.some((u) => u.email === email)) throw conflict('email_taken', 'An account with this email already exists.');
-  if (taken.length) throw conflict('phone_taken', 'This phone number is already registered to another account.');
-  await authDb.query("DELETE FROM users WHERE (email = ? OR phone = ?) AND verification_status <> 'verified'", [email, phone]);
-  const password = newPassword();
-  const hash = await bcrypt.hash(password, config.bcryptRounds);
-  const [r] = await authDb.query(
-    `INSERT INTO users (full_name, phone, email, password_hash, verification_status, verified_at, role)
-     VALUES (?, ?, ?, ?, 'verified', now(), 'nurse') RETURNING id`, [name, phone, email, hash]
-  );
-  res.status(201).json({ id: r.insertId, name, email, password });
 });
 
 // Approve or reject a nurse who signed up in the app. The nurse is told by email; if the email
@@ -350,10 +196,6 @@ const DECISION_EMAIL = {
 </div>`,
   }),
 };
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-}
-
 for (const [action, status] of [['approve', 'approved'], ['reject', 'rejected']]) {
   adminRouter.post(`/nurses/:id/${action}`, async (req, res) => {
     const id = Number(req.params.id);
@@ -362,6 +204,7 @@ for (const [action, status] of [['approve', 'approved'], ['reject', 'rejected']]
     );
     if (!nurse) throw notFound('nurse_not_pending', 'This nurse is not waiting for approval any more. Refresh the page.');
     await authDb.query('UPDATE users SET approval_status = ? WHERE id = ?', [status, id]);
+    await logAction(req, `nurse_${status}`, who(nurse));
     let emailed = true;
     try {
       await sendEmail(nurse.email, DECISION_EMAIL[status](nurse.full_name));
@@ -372,3 +215,47 @@ for (const [action, status] of [['approve', 'approved'], ['reject', 'rejected']]
   });
 }
 
+// Feeding, diaper and medicine entries changed in the last 2 days, per baby: Needs attention runs
+// the app's own health check on them in the admin's browser (the same alerts parents see).
+adminRouter.get('/health', async (_req, res) => {
+  const [rows] = await clientsDb.query(
+    `SELECT b.id, b.client_id, b.name, b.details, r.record_type, r.data
+       FROM monitoring_records r JOIN babies b ON b.id = r.baby_id
+      WHERE r.record_type IN ('feeding', 'diaper', 'medicine') AND r.updated_at > now() - make_interval(days => 2)
+      ORDER BY r.position DESC`
+  );
+  const parse = (v) => (typeof v === 'string' ? JSON.parse(v) : v);
+  const babies = new Map();
+  for (const r of rows) {
+    if (!babies.has(r.id)) {
+      babies.set(r.id, { clientId: Number(r.client_id), id: r.id, name: r.name, dob: parse(r.details)?.dob || null, records: { feeding: [], diaper: [], medicine: [] } });
+    }
+    babies.get(r.id).records[r.record_type].push(parse(r.data));
+  }
+  res.json({ babies: [...babies.values()] });
+});
+
+// The activity log, newest first (the last 500 actions).
+adminRouter.get('/log', async (_req, res) => {
+  const [rows] = await clientsDb.query('SELECT id, admin_name, action, detail, created_at FROM admin_actions ORDER BY created_at DESC, id DESC LIMIT 500');
+  res.json({ log: rows.map((r) => ({ id: Number(r.id), by: r.admin_name, action: r.action, detail: r.detail, at: iso(r.created_at) })) });
+});
+
+// "Contacted" mark from Needs attention: who called the family and when. Undo removes a mark.
+adminRouter.post('/families/:id/contacted', async (req, res) => {
+  const clientId = Number(req.params.id);
+  const [[family]] = await clientsDb.query('SELECT id FROM clients WHERE id = ?', [clientId]);
+  if (!family) throw notFound('client_not_found', 'This family no longer exists. Refresh the page.');
+  const [r] = await clientsDb.query(
+    'INSERT INTO family_contacts (client_id, admin_id, admin_name) VALUES (?, ?, ?) RETURNING id',
+    [clientId, req.auth.userId, req.auth.user.fullName || 'Admin']
+  );
+  await logAction(req, 'family_contacted', await familyLabel(clientId));
+  res.status(201).json({ id: r.insertId });
+});
+adminRouter.delete('/families/:id/contacted/:contactId', async (req, res) => {
+  const [r] = await clientsDb.query('DELETE FROM family_contacts WHERE id = ? AND client_id = ?', [Number(req.params.contactId), Number(req.params.id)]);
+  if (!r.affectedRows) throw notFound('contact_not_found', 'This mark was already removed. Refresh the page.');
+  await logAction(req, 'family_contact_undone', await familyLabel(Number(req.params.id)));
+  res.json({ removed: true });
+});

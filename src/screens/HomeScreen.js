@@ -14,7 +14,7 @@ import { useMedicineStore, upcomingDoses } from '../store/useMedicineStore';
 import { useGrowthStore } from '../store/useGrowthStore';
 import { useVaccinationStore } from '../store/useVaccinationStore';
 import { differenceInCalendarDays } from 'date-fns';
-import { COLORS, DARK_COLORS, GRADIENTS, QUICK_LOG_GRADIENTS } from '../constants/colors';
+import { COLORS, DARK_COLORS, QUICK_LOG_GRADIENTS } from '../constants/colors';
 import { FONT_SIZE, FONT_WEIGHT, RADIUS, SPACING, SHADOW, fs } from '../constants/theme';
 import GradientView from '../components/GradientView';
 import { useAuthStore } from '../store/useAuthStore';

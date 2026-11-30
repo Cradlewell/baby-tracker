@@ -16,8 +16,6 @@ import { FONT_SIZE, FONT_WEIGHT, RADIUS, SPACING, SHADOW, MAX_CONTENT_WIDTH } fr
 const W = Math.min(Dimensions.get('window').width, MAX_CONTENT_WIDTH);
 
 const STEPS = ['name', 'dob', 'gender', 'weight', 'feeding'];
-const STEP_LABELS = ["Baby's name", 'Date of birth', 'Gender', 'Birth weight', 'Feeding type'];
-
 function ProgressDots({ current, total }) {
   return (
     <View style={styles.dots}>

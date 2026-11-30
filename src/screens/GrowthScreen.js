@@ -11,7 +11,7 @@ import { useBabyStore } from '../store/useBabyStore';
 import { useGrowthStore } from '../store/useGrowthStore';
 import { COLORS } from '../constants/colors';
 import { FONT_SIZE, FONT_WEIGHT, RADIUS, SPACING, fs } from '../constants/theme';
-import { formatDateFull, formatRelative, parsePositiveNumber } from '../utils/formatters';
+import { formatDateFull, parsePositiveNumber } from '../utils/formatters';
 
 // Local palette for this screen, taken from the user's approved screenshot.
 const SHOT_LIGHT = { blue: '#006BFD', blueText: '#0058D4', tile: '#DAE9FE', hero: '#EBF3FE', card: '#EEF4FE', surface: '#FFFFFF', text: '#032049', textSecondary: '#5A6690', border: '#E1EAFB', background: '#FBFBFE' };

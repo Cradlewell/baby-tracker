@@ -1,16 +1,9 @@
 import React, { useState } from 'react';
+import { passwordProblem } from '../utils/formatters';
 import { Alert } from 'react-native';
 
 import { AuthScreen, AuthHeader, Field, PrimaryButton, Banner } from '../components/AuthUI';
 import { changePassword } from '../lib/session';
-
-// Same rules as the server: 8–72 characters with at least one letter and one number.
-function passwordProblem(pw) {
-  if (pw.length < 8) return 'Use at least 8 characters.';
-  if (pw.length > 72) return 'Use at most 72 characters.';
-  if (!/[A-Za-z]/.test(pw) || !/\d/.test(pw)) return 'Use at least one letter and one number.';
-  return '';
-}
 
 export default function ChangePasswordScreen({ navigation }) {
   const [current, setCurrent] = useState('');

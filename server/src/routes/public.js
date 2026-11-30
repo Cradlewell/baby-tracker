@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { authDb } from '../db.js';
 import { limiter } from '../rateLimit.js';
+import { escapeHtml as esc } from '../html.js';
 
 // Public, no login: the web pages Google Play links to (privacy policy, account deletion) and the
 // app's crash reports.
@@ -49,7 +50,6 @@ const POLICY = [
   ['Changes', ['If this policy changes, we update it here and change the date at the top.']],
 ];
 
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 function page(title, bodyHtml) {
   return `<!doctype html>

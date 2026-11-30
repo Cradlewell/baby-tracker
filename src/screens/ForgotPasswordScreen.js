@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { passwordProblem, countdown } from '../utils/formatters';
 import { View, Text, StyleSheet } from 'react-native';
 
 import { AuthScreen, AuthHeader, Field, PrimaryButton, TextLink, Banner, OtpInput } from '../components/AuthUI';
@@ -7,14 +8,6 @@ import { COLORS } from '../constants/colors';
 import { FONT_SIZE, FONT_WEIGHT } from '../constants/theme';
 
 const RESEND_AFTER = 30;
-const fmt = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-
-function passwordProblem(p) {
-  if (p.length < 8) return 'At least 8 characters.';
-  if (p.length > 72) return 'At most 72 characters.';
-  if (!/[A-Za-z]/.test(p) || !/\d/.test(p)) return 'Use at least one letter and one number.';
-  return null;
-}
 
 /**
  * Forgot password: step 1 emails a 6-digit code to the account's email; step 2 takes the code
@@ -138,7 +131,7 @@ export default function ForgotPasswordScreen({ navigation, route }) {
       <OtpInput value={code} onChange={(v) => { setCode(v); setErrors((x) => ({ ...x, code: null })); setError(null); }} error={!!errors.code} />
       {errors.code ? <Text style={styles.codeError}>{errors.code}</Text> : null}
       <Text style={[styles.timer, secsLeft === 0 && { color: COLORS.error }]}>
-        {secsLeft === 0 ? 'Code expired — request a new one' : `Code expires in ${fmt(secsLeft)}`}
+        {secsLeft === 0 ? 'Code expired — request a new one' : `Code expires in ${countdown(secsLeft)}`}
       </Text>
       <Field
         label="New password"

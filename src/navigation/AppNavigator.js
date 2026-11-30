@@ -10,7 +10,7 @@ import { useBabyStore } from '../store/useBabyStore';
 import { useAuthStore } from '../store/useAuthStore';
 import { COLORS, DARK_COLORS, GRADIENTS } from '../constants/colors';
 import GradientView from '../components/GradientView';
-import { FONT_SIZE, FONT_WEIGHT, RADIUS, SHADOW, TIGHT_TEXT } from '../constants/theme';
+import { FONT_SIZE, FONT_WEIGHT, SHADOW, TIGHT_TEXT } from '../constants/theme';
 
 import SplashScreen from '../screens/SplashScreen';
 import OnboardingScreen from '../screens/OnboardingScreen';

@@ -339,10 +339,11 @@ function DiaperChart({ data, C, stoolColour }) {
   const lanes = [['Wet', 'urine', 20], ['Stool', 'stool', 62], ['Both', 'both', 104], ['Dry', 'dry', 146]];
   return (
     <Chart height={base + AXIS_H} C={C} xTitle="Time of day" yTitle="Diaper type" render={(w) => {
-      const x = xOf(data.start, w);
+      // Like the feeding charts, the axis runs from the first diaper change, not from 00:00.
+      const { x, axis } = feedScale(data.diapers, data.start, w);
       return (
         <>
-          {timeAxis(w, base, C, 6)}
+          {axis(base, C)}
           {lanes.map(([label, type, y]) => (
             <React.Fragment key={label}>
               <Line x1={PAD_L} y1={y} x2={w - PAD_R} y2={y} stroke={C.border} strokeWidth={1} />

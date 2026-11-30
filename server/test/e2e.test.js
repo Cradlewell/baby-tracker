@@ -811,7 +811,7 @@ test('at most 4 codes a day go to the same email', async () => {
   }
 });
 
-test('admin dashboard: only admin-role accounts log in; nurses, families, parents and weekly visits', async () => {
+test('admin dashboard: only admin-role accounts log in; families, follow-ups, contacts and the activity log', async () => {
   const page = await fetch(`${base}/admin/`);
   assert.equal(page.status, 200);
   assert.match(await page.text(), /Cradlewell Admin Portal/);
@@ -843,26 +843,12 @@ test('admin dashboard: only admin-role accounts log in; nurses, families, parent
 
     const o = await call('GET', '/admin/api/overview', { token });
     assert.equal(o.status, 200, JSON.stringify(o.body));
-    assert.equal(o.body.weeks.length, 12);
-    assert.ok(o.body.totals.visitsThisWeek >= 1);
-    for (const k of ['nurses', 'parents', 'families', 'babies', 'activeParents7', 'activeParents30']) assert.equal(typeof o.body.totals[k], 'number', k);
-
-    const n = await call('GET', '/admin/api/nurses', { token });
-    const me = n.body.nurses.find((x) => x.email === nurseEmail);
-    assert.equal(me.visits7, 1, 'three requests on one day are one visit');
-    assert.equal(me.families, 1);
+    for (const k of ['appUsers', 'families', 'babies']) assert.equal(typeof o.body.totals[k], 'number', k);
 
     const f = await call('GET', '/admin/api/families', { token });
     const fam = f.body.families.find((x) => x.id === famId);
-    assert.equal(fam.visits30, 1);
-    assert.equal(fam.nurses, 1);
     assert.match(fam.code, /^CW-C-\d{4,}$/);
     assert.deepEqual(fam.assignedNurses.map((x) => x.name), ['Test User']);
-
-    const as = await call('GET', '/admin/api/assignments', { token });
-    const mine = as.body.assignments.find((x) => x.clientId === famId);
-    assert.equal(mine.nurseEmail, nurseEmail);
-    assert.equal(mine.visits30, 1);
 
     // A baby with a feed, for the monthly report.
     const baby = { id: `brep${uniq}`, name: 'Vihaan', dob: '01/09/2026' };
@@ -874,29 +860,53 @@ test('admin dashboard: only admin-role accounts log in; nurses, families, parent
     assert.equal(recs.body.baby.name, 'Vihaan');
     assert.equal(recs.body.records.feeding.length, 1);
     assert.equal((await call('GET', `/admin/api/families/${famId}/babies/nope/records`, { token })).status, 404);
+    // Needs attention's health check: the last 2 days of feeding, diaper and medicine entries per baby.
+    const hb = (await call('GET', '/admin/api/health', { token })).body.babies.find((x) => x.id === baby.id);
+    assert.equal(hb.clientId, famId);
+    assert.equal(hb.dob, '01/09/2026');
+    assert.equal(hb.records.feeding.length, 1);
+    assert.deepEqual(hb.records.diaper, []);
 
     const ov = await call('GET', '/admin/api/overview', { token });
     assert.ok(ov.body.care.nurseAssisted >= 1);
     assert.equal(ov.body.care.nurseAssisted + ov.body.care.selfTracking, ov.body.totals.families);
-    assert.ok(ov.body.totals.appUsers >= ov.body.totals.nurses + ov.body.totals.parents);
+    assert.ok(ov.body.totals.appUsers >= 2, 'the parent and the nurse');
 
 
-    // Quick actions: add a family, add a nurse who can then log in to the app.
-    const newFamPhone = phone();
-    const addFam = await call('POST', '/admin/api/clients', { token, body: { name: 'Admin Fam', phone: newFamPhone, email: `af+e2e${uniq}@example.com` } });
-    assert.equal(addFam.status, 201, JSON.stringify(addFam.body));
-    createdClientIds.push(addFam.body.id);
-    assert.equal((await call('POST', '/admin/api/clients', { token, body: { name: 'Again', phone: newFamPhone } })).status, 409);
-    const nurseNew = `newnurse+e2e${uniq}@example.com`;
-    const addN = await call('POST', '/admin/api/nurses', { token, body: { name: 'New Nurse', email: nurseNew, phone: phone() } });
-    assert.equal(addN.status, 201, JSON.stringify(addN.body));
-    createdUserIds.push(addN.body.id);
-    const nl = await call('POST', '/auth/login', { body: { email: nurseNew, password: addN.body.password, role: 'nurse' } });
-    assert.equal(nl.status, 200, 'the new nurse logs in with the shown password');
-    assert.equal((await call('POST', '/admin/api/nurses', { token, body: { name: 'Dup', email: nurseNew, phone: phone() } })).status, 409);
+    // Needs attention: a vaccine not given and due before today is overdue; a given one is not.
+    const past = new Date(Date.now() - 5 * 86400000).toISOString();
+    await call('PATCH', `/data/babies/${baby.id}/records/vaccination`, { token: ntoken, body: { upsert: [
+      { id: 'v1', name: 'BCG', dueDate: past, completed: false }, { id: 'v2', name: 'OPV 0', dueDate: past, completed: true },
+      { id: 'v3', name: 'Later', dueDate: new Date(Date.now() + 9 * 86400000).toISOString(), completed: false },
+      { id: 'v4', name: 'Too old', dueDate: new Date(Date.now() - 90 * 86400000).toISOString(), completed: false },
+    ], delete: [], order: ['v1', 'v2', 'v3', 'v4'] } });
+    // A second baby with vaccines due and none ever ticked: "not being recorded", not overdue.
+    const baby2 = { id: `brep2${uniq}`, name: 'Mira', dob: '01/09/2026' };
+    await call('PATCH', '/data/babies', { token: ntoken, body: { upsert: [baby2], delete: [], order: [baby.id, baby2.id] } });
+    await call('PATCH', `/data/babies/${baby2.id}/records/vaccination`, { token: ntoken, body: { upsert: [
+      { id: 'w1', name: 'BCG', dueDate: past, completed: false },
+    ], delete: [], order: ['w1'] } });
+    const fv = (await call('GET', '/admin/api/families', { token })).body.families.find((x) => x.id === famId);
+    assert.deepEqual(fv.overdueVaccines.map((v) => [v.name, v.baby]), [['BCG', 'Vihaan']], 'only 1 to 60 days late, babies with ticks');
+    assert.deepEqual(fv.vaccinesNotRecorded, ['Mira']);
 
-    const p = await call('GET', '/admin/api/parents', { token });
-    assert.ok(Array.isArray(p.body.parents));
+    // "Contacted" mark: who and when, shown on the family; undo removes it.
+    const ct = await call('POST', `/admin/api/families/${famId}/contacted`, { token });
+    assert.equal(ct.status, 201, JSON.stringify(ct.body));
+    const lc = (await call('GET', '/admin/api/families', { token })).body.families.find((x) => x.id === famId).lastContact;
+    assert.equal(lc.id, ct.body.id);
+    assert.equal(lc.by, 'Test User');
+    assert.equal((await call('DELETE', `/admin/api/families/${famId}/contacted/${ct.body.id}`, { token })).status, 200);
+    assert.equal((await call('DELETE', `/admin/api/families/${famId}/contacted/${ct.body.id}`, { token })).status, 404);
+    assert.equal((await call('GET', '/admin/api/families', { token })).body.families.find((x) => x.id === famId).lastContact, null);
+
+    // Activity log: who did what, newest first.
+    const log = (await call('GET', '/admin/api/log', { token })).body.log;
+    const mineLog = log.filter((x) => x.detail.includes('Visit Fam'));
+    assert.deepEqual(mineLog.map((x) => x.action).slice(0, 2), ['family_contact_undone', 'family_contacted']);
+    assert.ok(mineLog.every((x) => x.by === 'Test User' && x.at));
+    assert.match(mineLog[0].detail, /^Visit Fam \(CW-C-\d+\)$/);
+
   } finally {
   }
 });

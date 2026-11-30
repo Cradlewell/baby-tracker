@@ -218,7 +218,7 @@ function feedScale(list, dayStart) {
   const axis = (base) => win.ticks.map((t) =>
     `<text x="${xAt(t)}" y="${base + 24}" text-anchor="middle" class="ax">${tickLabel(t, dayStart)}</text>`).join('')
     + `<text x="${(L + R) / 2}" y="${base + 54}" text-anchor="middle" class="axt">Time of day</text>`;
-  return { xAt, axis };
+  return { xAt, axis, ticks: win.ticks };
 }
 
 /** The y-axis name, running up the left edge, centred on the plot (top to base). */
@@ -336,10 +336,13 @@ export const keyFill = (type, grey) => (type === 'urine' ? CH.wet : type === 'dr
 export const shapeKey = () => `<div class="ckey shapes">${DIAPER_SHAPES.map(([type, label]) =>
   `<span><svg width="16" height="16" viewBox="0 0 16 16"><path d="${diaperShape(type, 8, 8, 5.5)}" fill="${keyFill(type, '#C9CCE0')}" stroke="#8C92AE" stroke-width="1" stroke-linejoin="round"/></svg>${label}</span>`).join('')}</div>`;
 
-function diaperChart(list, xAt) {
+// Like the feeding charts, the axis runs from the first diaper change of the day, not from 00:00.
+function diaperChart(list, dayStart) {
   const lanes = [['Wet', 'urine', 45], ['Stool', 'stool', 125], ['Both', 'both', 205], ['Dry', 'dry', 285]];
   const base = 320;
-  let s = timeAxis(base, 10) + yTitle('Diaper type', 10, base);
+  const { xAt, axis, ticks } = feedScale(list, dayStart);
+  let s = ticks.map((t) => `<line x1="${xAt(t)}" y1="10" x2="${xAt(t)}" y2="${base}" stroke="${LINE}" stroke-width="1.5"/>`).join('')
+    + axis(base) + yTitle('Diaper type', 10, base);
   lanes.forEach(([label, type, y]) => {
     s += `<line x1="${L}" y1="${y}" x2="${R}" y2="${y}" stroke="${LINE}" stroke-width="1.5"/>`;
     s += `<text x="30" y="${y + 6}" class="lane">${label}</text>`;
@@ -508,7 +511,7 @@ export function dailyReportHtml({ baby, day, now, feeds, sleeps, diapers, medici
       ${stat('Both wet and stool', s.both, CH.both)}
       ${stat('Dry', s.dry, CH.dryText)}
     </div>
-    ${diaperChart(d.diapers, xAt)}
+    ${diaperChart(d.diapers, start)}
     ${shapeKey()}
     <div class="stats rule">
       ${stat('Total diapers containing urine', s.wet + s.both)}

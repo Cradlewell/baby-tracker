@@ -1,11 +1,13 @@
 // The app's own monthly report, for the admin dashboard. Built into public/admin/report.js with
 // `npm run build:admin`. It prepares the data exactly like the app (src/lib/reportPdf.js) and
 // calls the same monthReportHtml, so the admin's PDF is the same report a parent or nurse saves.
-import { addDays, differenceInCalendarDays, format } from 'date-fns';
+import { addDays, differenceInCalendarDays, format, isSameDay, startOfDay } from 'date-fns';
 import { monthReportHtml, monthRange } from '../../src/lib/monthReport';
 import { monthSummary } from '../../src/lib/monthSummary';
 import { recentActivity } from '../../src/lib/recentActivity';
-import { reportName } from '../../src/lib/dailyReport';
+import { parseDob } from '../../src/utils/formatters';
+import { dailyReportHtml, reportName } from '../../src/lib/dailyReport';
+import { healthCheck } from '../../src/lib/healthCheck';
 
 const OTHER = ['temp-', 'breath-', 'skin-', 'growth-', 'ms-'];
 
@@ -45,4 +47,25 @@ function buildMonthReport({ baby, records, month }) {
   return { html, name };
 }
 
-window.CradlewellReport = { buildMonthReport };
+/** The app's daily report for the day `day` falls on. Returns { html, name } or { empty }. */
+function buildDayReport({ baby, records, day }) {
+  const r = (k) => records[k] || [];
+  const start = startOfDay(day);
+  const from = start.getTime();
+  const until = isSameDay(start, new Date()) ? Infinity : addDays(start, 1).getTime();
+  const entries = recentActivity({
+    babyId: baby.id, feeds: r('feeding'), sleeps: r('sleep'), diapers: r('diaper'), medicines: r('medicine'),
+    growth: r('growth'), vaccines: r('vaccination'), temperatures: r('temperature'), breathing: r('breathing'),
+    skin: r('skin'), milestones: r('milestone'), limit: Infinity,
+  }).filter((e) => e.at >= from && e.at < until && !e.key.endsWith('-now')).reverse();
+  if (!entries.length) return { empty: `${baby.name || 'This baby'} has nothing recorded on ${format(start, 'd MMMM yyyy')}.` };
+  const html = dailyReportHtml({
+    baby, day: start, now: new Date(),
+    feeds: r('feeding'), sleeps: r('sleep'), diapers: r('diaper'), medicines: r('medicine'), vaccines: r('vaccination'),
+    others: entries.filter((e) => OTHER.some((k) => e.key.startsWith(k))),
+  });
+  const name = reportName(baby, format(start, 'd MMM yyyy')).replace(/[\/:*?"<>|]/g, '').replace(/\s+/g, ' ').trim();
+  return { html, name };
+}
+
+window.CradlewellReport = { buildMonthReport, buildDayReport, parseDob, healthCheck };

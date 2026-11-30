@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import AsyncStorage from '../lib/storage';
+import { persistSessions } from './persistSessions';
 import { uid, startOfToday } from '../utils/formatters';
 
 const key = (babyId) => `@cw_feeding_${babyId}`;
@@ -48,12 +49,6 @@ function bank(session, now) {
   return { ...session, [field]: session[field] + (now - session.runStart), runStart: null };
 }
 
-function persistSessions(sessions) {
-  const op = Object.keys(sessions).length
-    ? AsyncStorage.setItem(SESSION_KEY, JSON.stringify(sessions))
-    : AsyncStorage.removeItem(SESSION_KEY);
-  op.catch(() => {});
-}
 
 // Sessions saved by the old tick-based version have no leftMs: they are dropped.
 const validSession = (x) => x && typeof x.leftMs === 'number' && x.babyId;
@@ -65,7 +60,7 @@ export const useFeedingStore = create((set, get) => {
     if (session) sessions[babyId] = session;
     else delete sessions[babyId];
     set({ sessions });
-    persistSessions(sessions);
+    persistSessions(SESSION_KEY, sessions);
   };
   const sessionOf = (babyId) => get().sessions[babyId] || null;
 

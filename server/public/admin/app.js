@@ -14,7 +14,6 @@
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const num = (n) => Number(n || 0).toLocaleString('en-IN');
   const fmtDay = (iso) => (iso ? new Date(iso).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '—');
-  const shortDay = (ymd) => new Date(`${ymd}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
   const phone = (p) => (/^\+91\d{10}$/.test(p || '') ? `+91 ${p.slice(3, 8)} ${p.slice(8)}` : (p || ''));
   const pct = (a, b) => (b ? `${((a / b) * 100).toFixed(1)}%` : '0%');
   const icon = (id, cls = 'icon') => `<svg class="${cls}"><use href="#${id}"/></svg>`;
@@ -50,7 +49,6 @@
   function showLogin(message) {
     token = null;
     store.set(TOKEN_KEY, null);
-    closeDialogs();
     $('app').hidden = true;
     $('login').hidden = false;
     $('loginErr').textContent = message || '';
@@ -92,9 +90,9 @@
   });
 
   // ---------- Data ----------
-  const data = { overview: null, families: null, nurses: null, assignments: null };
+  const data = { overview: null, families: null, log: null, healthFlags: null };
   let page = 'overview';
-  const TITLES = { overview: 'Overview', clients: 'Clients', nurses: 'Nurses', assignments: 'Assignments' };
+  const TITLES = { overview: 'Overview', clients: 'Families', family: 'Family', log: 'Activity log' };
 
   function bell() {
     const a = data.overview?.alerts;
@@ -114,61 +112,159 @@
       <div style="min-width:0"><div class="k">${esc(k)}</div><div class="v ${vColour}">${typeof v === 'number' ? num(v) : esc(v)}</div>${s ? `<div class="s">${s}</div>` : ''}</div></div>`;
   const head = (title, sub, actions = '') => `<div class="pagehead"><div><h1>${esc(title)}</h1>${sub ? `<p>${esc(sub)}</p>` : ''}</div>${actions ? `<div class="actions">${actions}</div>` : ''}</div>`;
   const carePill = (n) => (n ? '<span class="pill p-nurse">Nurse-assisted</span>' : '<span class="pill p-self">Self-tracking</span>');
+  // Parent engagement, from the family's own tracking: days with entries in the last 7 days
+  // (today and the 6 before) and calendar days since the last entry.
+  const ENGAGE = [
+    ['high', 'Highly active', '5–7 days'], ['active', 'Active', '1–4 days'], ['risk', 'At risk', '7–14 days idle'],
+    ['idle', 'Inactive', '15+ days idle'], ['new', 'Not started', 'Never tracked'],
+  ];
+  const ENGAGE_LABEL = Object.fromEntries(ENGAGE.map(([k, label]) => [k, label]));
+  function idleDays(iso) {
+    const a = new Date(iso); a.setHours(0, 0, 0, 0);
+    const b = new Date(); b.setHours(0, 0, 0, 0);
+    return Math.max(0, Math.round((b - a) / 864e5));
+  }
+  const engagement = (r) => (!r.lastTracked ? 'new' : r.days7 >= 5 ? 'high' : r.days7 >= 1 ? 'active' : idleDays(r.lastTracked) <= 14 ? 'risk' : 'idle');
+  const tracked = (iso) => { if (!iso) return 'Never'; const d = idleDays(iso); return d === 0 ? 'Today' : d === 1 ? 'Yesterday' : `${d} days ago`; };
+  function engagementCard(f) {
+    const n = Object.fromEntries(ENGAGE.map(([k]) => [k, 0]));
+    f.forEach((r) => { n[engagement(r)] += 1; });
+    const total = f.length; const active = n.high + n.active;
+    return `<div class="card eng-card">
+      <div class="cardhead"><div><h2>Parent engagement</h2><p class="sub">Based on monitoring activity</p></div><span class="chipnote">${icon('i-cal')}Last 7 days</span></div>
+      <div class="eng-top"><div><div class="eng-k">Total active parents</div><div class="eng-n"><b>${num(active)}</b><span class="t-high">${total ? Math.round((active / total) * 100) : 0}% active</span></div></div>
+        <div class="eng-reg">${num(total)} registered parent${total === 1 ? '' : 's'}</div></div>
+      <div class="eng-bar" role="img" aria-label="${esc(ENGAGE.map(([k, label]) => `${label} ${n[k]}`).join(', '))}">${ENGAGE.filter(([k]) => n[k]).map(([k, label]) => `<i class="b-${k}" style="flex:${n[k]}" title="${esc(label)}: ${n[k]}"></i>`).join('')}</div>
+      <div class="eng-legend">${ENGAGE.map(([k, label, s]) => `<div${n[k] ? '' : ' class="zero"'}><b class="t-${k}">${num(n[k])}</b><span class="t-${k}">${esc(label)}</span><small>${esc(s)}</small></div>`).join('')}</div>
+    </div>`;
+  }
+  // Why a family needs a follow-up: [pill class, plain text] flags, shared by Needs attention, the
+  // families table, its filter and the CSV. Higher score = more urgent; contacted ones sink.
+  function followUp(r) {
+    const flags = [];
+    const e = engagement(r);
+    if (e === 'risk' || e === 'idle') flags.push([e === 'idle' ? 'p-bad' : 'p-warn', `${ENGAGE_LABEL[e]} · no entries for ${idleDays(r.lastTracked)} days`, `Last entry on ${fmtDay(r.lastTracked)}.`]);
+    const v = r.overdueVaccines || [];
+    if (v.length) {
+      const first = `${v[0].name}${r.babyList.length > 1 ? ` (${v[0].baby})` : ''}`;
+      flags.push(['p-bad', `${v.length} vaccine${v.length === 1 ? '' : 's'} overdue · ${first}${v.length > 1 ? ` +${v.length - 1}` : ''}`,
+        `${v.map((x) => `${x.name} for ${x.baby} (due ${fmtDay(x.due)})`).join(', ')}.`]);
+    }
+    const nr = r.vaccinesNotRecorded || [];
+    if (nr.length) flags.push(['p-warn', `Vaccines not being recorded · ${nr.join(', ')}`, 'Vaccines are due but none has ever been ticked as given in the app. Ask the parent to tick the ones already given.']);
+    const health = data.healthFlags?.get(r.id) || [];
+    flags.push(...health);
+    const done = contactedRecently(r);
+    const urgent = health.filter(([c]) => c === 'p-bad').length;
+    const score = flags.length ? (done ? -1e6 : 0) + urgent * 300 + (health.length - urgent) * 40 + v.length * 100 + nr.length * 10
+      + (e === 'idle' ? 50 : 0) + (r.lastTracked ? idleDays(r.lastTracked) : 0) : -2e6;
+    return { flags, done, score };
+  }
+  const pills = (flags) => flags.map(([c, t]) => `<span class="pill ${c}">${esc(t)}</span>`).join('');
+  // Today's feeding, diaper and medicine alerts per family, from the app's own health check
+  // (feeds fewer than usual or 4+ hours apart, wet diapers missing, warning colours, late doses).
+  const HEALTH_ROUTES = ['Feeding', 'Diaper', 'Medicine'];
+  function healthFlags(list) {
+    const out = new Map(); const check = window.CradlewellReport?.healthCheck;
+    if (!check || !list) return out;
+    const now = Date.now();
+    for (const b of list) {
+      let alerts = [];
+      try { ({ alerts } = check({ baby: b, feeds: b.records.feeding, diapers: b.records.diaper, medicines: b.records.medicine, now })); } catch (_) { continue; }
+      const seen = new Set();
+      for (const a of alerts) {
+        if (!HEALTH_ROUTES.includes(a.route)) continue;
+        if (a.route === 'Medicine' && a.at && now - a.at > 864e5) continue; // a day late: the medicine has likely stopped
+        const title = a.title.replace(/ at \d.*$/, ''); // one pill per colour warning, not one per diaper
+        if (seen.has(title)) continue;
+        seen.add(title);
+        if (!out.has(b.clientId)) out.set(b.clientId, []);
+        out.get(b.clientId).push([a.level === 'urgent' ? 'p-bad' : 'p-warn', `${b.name}: ${title}`, a.detail]);
+      }
+    }
+    return out;
+  }
+  function attentionItems(f) {
+    return f.map((r) => ({ r, ...followUp(r) })).filter((x) => x.flags.length).sort((a, b) => b.score - a.score);
+  }
+  // A "Contacted" mark counts for 7 days, then the family comes back to the top if still idle.
+  const contactedRecently = (r) => r.lastContact && Date.now() - new Date(r.lastContact.at).getTime() < 7 * 864e5;
+  const contactedText = (c) => `Contacted by ${esc(c.by)} · ${esc(ago(c.at))}`;
+  const ATT_MAX = 15;
+  function attentionCard(f) {
+    const items = attentionItems(f);
+    return `<div class="card att-card"><div class="cardhead"><div><h2>Needs attention</h2><p class="sub">Families to follow up with: feeding, diaper or medicine alerts today, no entries for 7+ days, a vaccine 1–60 days overdue, or vaccines not being ticked</p></div>
+        ${items.length ? `<span class="count">${items.length}</span>` : ''}</div>
+      ${items.length ? `<input class="search" id="attSearch" type="search" placeholder="Search family, phone or alert…" aria-label="Search families that need attention">
+        <div id="attList">${attentionList(items, '')}</div>`
+        : `<p class="allgood">${icon('i-heart')}No feeding, diaper or medicine alerts, every family tracked in the last week, and no vaccines are overdue.</p>`}</div>`;
+  }
+  // The most urgent 15 that match the search (name, client ID, phone or alert text).
+  function attentionList(items, q) {
+    const digits = q.replace(/\D/g, '');
+    const hits = items.filter(({ r, flags }) => !q
+      || [r.name, r.code, ...flags.map((x) => x[1])].some((t) => String(t).toLowerCase().includes(q))
+      || (digits.length >= 3 && String(r.phone).includes(digits)));
+    if (!hits.length) return '<p class="empty">Nothing matches your search.</p>';
+    return `<div class="att">${hits.slice(0, ATT_MAX).map(({ r, flags, done }) => `<div class="att-row${done ? ' done' : ''}">
+          <button class="att-name" type="button" data-family="${r.id}"><span class="name">${esc(r.name)}</span><span class="code">${esc(r.code)} · ${esc(phone(r.phone))}</span></button>
+          <div class="att-why">${pills(flags)}${done ? `<span class="pill p-good">${icon('i-ok')}${contactedText(r.lastContact)}</span>` : ''}</div>
+          <div class="att-act">${done
+            ? `<button class="btn sm ghost" type="button" data-uncontact="${r.lastContact.id}" data-fam="${r.id}">Undo</button>`
+            : `<button class="btn sm" type="button" data-contacted="${r.id}">${icon('i-ok')}Mark contacted</button>`}</div></div>`).join('')}</div>
+      <p class="foot">${hits.length > ATT_MAX ? `Showing the ${ATT_MAX} most urgent of ${hits.length}. Search to find the others.` : `Showing ${hits.length} of ${items.length}`}</p>`;
+  }
+  function wireAttention(root) {
+    root.querySelectorAll('[data-family]').forEach((b) => b.addEventListener('click', () => openFamily(Number(b.dataset.family))));
+    root.querySelectorAll('[data-contacted]').forEach((b) => b.addEventListener('click', () => markContacted(b, false)));
+    root.querySelectorAll('[data-uncontact]').forEach((b) => b.addEventListener('click', () => markContacted(b, true)));
+  }
+
   const loading = () => `${head(TITLES[page])}<div class="card"><p class="empty">Loading…</p></div>`;
 
   // ---------- Lists ----------
   const LISTS = {
     clients: {
       title: 'Registered families', search: 'Search client, baby, phone or nurse…', noun: ['client', 'clients'],
-      rows: () => data.families,
-      text: (r) => [r.code, r.name, r.email, r.phone, ...r.babyList.map((b) => b.name), ...r.assignedNurses.map((n) => n.name)],
+      rows: () => data.families && data.families.filter((r) => inFilter(r, famFilter)),
+      total: () => data.families?.length,
+      text: (r) => [r.code, r.name, r.email, r.phone, ...r.babyList.map((b) => b.name), ...r.assignedNurses.map((n) => n.name), ...followUp(r).flags.map((x) => x[1])],
+      toolbar: () => famToolbar(),
       cols: [
         ['Client', (r) => r.name, (r) => `<span class="name">${esc(r.name)}</span><span class="code">${esc(r.code)}</span>`],
+        ['Follow-up', (r) => followUp(r).score, (r) => {
+          const { flags, done } = followUp(r);
+          const mark = r.lastContact && contactedRecently(r) ? `<span class="pill p-good">${icon('i-ok')}${contactedText(r.lastContact)}</span>` : '';
+          return flags.length || mark ? `<div class="fu">${pills(flags)}${done || !flags.length ? mark : ''}</div>` : '<span class="dim">—</span>';
+        }],
         ['Baby name(s)', (r) => r.babyList.map((b) => b.name).join(', '), (r) => (r.babyList.length ? esc(r.babyList.map((b) => b.name).join(', ')) : '<span class="dim">None yet</span>')],
-        ['Baby count', (r) => r.babies, null, 'c'],
-        ['Email', (r) => r.email || '', (r) => (r.email ? esc(r.email) : '<span class="dim">No email yet</span>')],
         ['Phone number', (r) => r.phone, (r) => esc(phone(r.phone))],
         ['Assigned nurse', (r) => r.assignedNurses.length, (r) => (r.assignedNurses.length ? esc(r.assignedNurses.map((n) => n.name).join(', ')) : '<span class="dim">—</span>')],
-        ['Care type', (r) => (r.assignedNurses.length ? 1 : 0), (r) => carePill(r.assignedNurses.length)],
-        ['Registered on', (r) => r.created || '', (r) => esc(fmtDay(r.created))],
-        ['Monthly report', null, (r) => (r.babies
-          ? `<button class="pdf" type="button" data-pdf="${r.id}">${icon('i-down')}PDF</button>`
-          : '<button class="pdf" type="button" disabled title="No baby added yet">No baby</button>')],
+        ['Last tracked', (r) => r.lastTracked || '', (r) => (r.lastTracked ? esc(tracked(r.lastTracked)) : '<span class="dim">Never</span>')],
+        // Engagement and days with entries in the last 7 days, e.g. "Active · 2/7". Sorts by level, then days.
+        ['Engagement', (r) => (ENGAGE.length - ENGAGE.findIndex(([k]) => k === engagement(r))) * 10 + r.days7,
+          (r) => `<span class="eng t-${engagement(r)}">${esc(ENGAGE_LABEL[engagement(r)])}</span> <span class="dim">· ${r.days7}/7</span>`],
       ],
-      sort: [7, 'desc'],
+      sort: [1, 'desc'],
+      open: (id) => openFamily(id),
     },
-    nurses: {
-      title: 'All nurses', search: 'Search nurse, email or phone…', noun: ['nurse', 'nurses'],
-      rows: () => data.nurses,
-      text: (r) => [r.name, r.email, r.phone],
+    log: {
+      title: 'All actions', search: 'Search admin, action, nurse or family…', noun: ['action', 'actions'],
+      rows: () => data.log,
+      text: (r) => [r.by, ACTION_LABEL[r.action] || r.action, r.detail],
       cols: [
-        ['Nurse', (r) => r.name, (r) => `<span class="name">${esc(r.name)}</span><span class="code">${esc(r.email)}</span>`],
-        ['Phone number', (r) => r.phone, (r) => esc(phone(r.phone))],
-        ['Families', (r) => r.families, null, 'num'],
-        ['Visits (7 days)', (r) => r.visits7, null, 'num'],
-        ['Visits (30 days)', (r) => r.visits30, null, 'num'],
-        ['Last visit', (r) => r.lastVisit || '', (r) => (r.lastVisit ? esc(shortDay(r.lastVisit)) : '<span class="dim">None yet</span>')],
-        ['Last active', (r) => r.lastActive || '', (r) => esc(ago(r.lastActive))],
-        ['Joined', (r) => r.joined || '', (r) => esc(fmtDay(r.joined))],
+        ['When', (r) => r.at || '', (r) => `<span class="name">${esc(fmtDay(r.at))} ${esc(new Date(r.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }))}</span><span class="code">${esc(ago(r.at))}</span>`],
+        ['Admin', (r) => r.by],
+        ['Action', (r) => ACTION_LABEL[r.action] || r.action],
+        ['Details', (r) => r.detail, (r) => `<span class="wrap">${esc(r.detail)}</span>`],
       ],
-      sort: [4, 'desc'],
-    },
-    assignments: {
-      title: 'Nurse assignments', search: 'Search nurse, client or client ID…', noun: ['assignment', 'assignments'],
-      rows: () => data.assignments,
-      text: (r) => [r.nurse, r.nurseEmail, r.client, r.clientCode],
-      cols: [
-        ['Nurse', (r) => r.nurse, (r) => `<span class="name">${esc(r.nurse)}</span><span class="code">${esc(r.nurseEmail)}</span>`],
-        ['Client', (r) => r.client, (r) => `<span class="name">${esc(r.client)}</span><span class="code">${esc(r.clientCode)}</span>`],
-        ['Assigned since', (r) => r.since || '', (r) => esc(fmtDay(r.since))],
-        ['Last entry', (r) => r.lastEntry || '', (r) => (r.lastEntry ? esc(ago(r.lastEntry)) : '<span class="dim">None yet</span>')],
-        ['Visits (30 days)', (r) => r.visits30, null, 'num'],
-        ['Status', (r) => (recent(r.lastEntry) ? 1 : 0), (r) => (recent(r.lastEntry) ? '<span class="pill p-good">Active</span>' : '<span class="dim">No entries in 30 days</span>')],
-      ],
-      sort: [3, 'desc'],
+      sort: [0, 'desc'],
     },
   };
-  const recent = (iso) => iso && Date.now() - new Date(iso).getTime() < 30 * 864e5;
+  const ACTION_LABEL = {
+    nurse_approved: 'Approved nurse', nurse_rejected: 'Rejected nurse', family_contacted: 'Marked contacted',
+    family_contact_undone: 'Undid contacted',
+  };
 
   // Nurses who signed up in the app and wait for approval. Hidden when nobody is waiting.
   function pendingCard(list, days) {
@@ -216,8 +312,15 @@
     await load();
   }
 
+  // Families table: quick filters.
+  const FILTERS = [['all', 'All'], ['risk', 'At risk'], ['idle', 'Inactive'], ['new', 'Not started'], ['follow', 'Needs follow-up']];
+  let famFilter = 'all';
+  const inFilter = (r, k) => k === 'all' || (k === 'follow' ? followUp(r).flags.length > 0 : engagement(r) === k);
+  const famToolbar = () => `<div class="fbar"><div class="chips" role="group" aria-label="Show families">${FILTERS.map(([k, label]) =>
+    `<button class="chip sm" type="button" data-filter="${k}" aria-pressed="${k === famFilter}">${esc(label)}<b>${num((data.families || []).filter((r) => inFilter(r, k)).length)}</b></button>`).join('')}</div></div>`;
   function listCard(key) {
     return `<div class="card"><div class="cardhead"><h2>${esc(LISTS[key].title)}</h2></div>
+      ${LISTS[key].toolbar ? LISTS[key].toolbar() : ''}
       <input class="search" id="search" type="search" placeholder="${esc(LISTS[key].search)}" aria-label="Search">
       <div class="tablewrap"><table id="list"></table></div><div class="foot" id="listFoot"></div></div>`;
   }
@@ -226,6 +329,7 @@
     if (!el || !rows) return;
     const q = ($('search')?.value || '').trim().toLowerCase();
     const shown = rows.filter((r) => !q || t.text(r).some((v) => String(v || '').toLowerCase().includes(q)));
+    t.shown = shown;
     const [ci, dir] = t.sort; const get = t.cols[ci][1];
     shown.sort((a, b) => {
       const x = get(a); const y = get(b);
@@ -234,18 +338,28 @@
     });
     el.innerHTML = `<thead><tr>${t.cols.map(([label, val, , cls], i) =>
       `<th class="${cls || ''}${val ? '' : ' nosort'}" data-col="${i}" aria-sort="${i === ci ? (dir === 'asc' ? 'ascending' : 'descending') : 'none'}">${esc(label)}</th>`).join('')}</tr></thead>
-      <tbody>${shown.length ? shown.map((r) => `<tr>${t.cols.map(([, val, html, cls]) => `<td class="${cls || ''}">${html ? html(r) : esc(val(r))}</td>`).join('')}</tr>`).join('')
-        : `<tr><td class="empty" colspan="${t.cols.length}">${q ? 'Nothing matches your search.' : 'None yet.'}</td></tr>`}</tbody>`;
+      <tbody>${shown.length ? shown.map((r) => `<tr${t.open ? ` class="rowlink" tabindex="0" data-open="${r.id}" aria-label="Open ${esc(r.name)}"` : ''}>${t.cols.map(([, val, html, cls]) => `<td class="${cls || ''}">${html ? html(r) : esc(val(r))}</td>`).join('')}</tr>`).join('')
+        : `<tr><td class="empty" colspan="${t.cols.length}">${q || rows.length < (t.total?.() ?? rows.length) ? 'Nothing matches.' : 'None yet.'}</td></tr>`}</tbody>`;
     el.querySelectorAll('th[data-col]').forEach((th) => {
       const i = Number(th.dataset.col);
       if (!t.cols[i][1]) return;
       th.addEventListener('click', () => { t.sort = [i, t.sort[0] === i && t.sort[1] === 'desc' ? 'asc' : 'desc']; renderList(key); });
     });
-    el.querySelectorAll('[data-pdf]').forEach((b) => b.addEventListener('click', () => openReport(Number(b.dataset.pdf), b)));
-    $('listFoot').textContent = `Showing ${shown.length} of ${rows.length} ${rows.length === 1 ? t.noun[0] : t.noun[1]}`;
+    el.querySelectorAll('tr[data-open]').forEach((tr) => {
+      const go = () => t.open(Number(tr.dataset.open));
+      tr.addEventListener('click', go);
+      tr.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
+    });
+    const all = t.total?.() ?? rows.length;
+    $('listFoot').textContent = `Showing ${shown.length} of ${all} ${all === 1 ? t.noun[0] : t.noun[1]}`;
   }
   function wireList(key) {
     $('search').addEventListener('input', () => renderList(key));
+    $('page').querySelectorAll('[data-filter]').forEach((b) => b.addEventListener('click', () => {
+      famFilter = b.dataset.filter;
+      $('page').querySelectorAll('[data-filter]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      renderList(key);
+    }));
     renderList(key);
   }
 
@@ -256,60 +370,40 @@
       if (!o || !f) return loading();
       const t = o.totals; const care = o.care;
       return `${head('Overview', 'Monitor families, nursing care and app activity.')}
-        <div class="tiles">
-          ${tile('i-phone', 'c-purple', 'Total app downloads', t.appUsers, 'Accounts created in the app', 'v-purple')}
-          ${tile('i-check', 'c-green', 'Active parents', t.activeParents7, `Last 7 days · of ${num(t.parents)}`, 'v-green')}
-          ${tile('i-baby', 'c-blue', 'Total babies', t.babies, 'Registered baby profiles')}
-          ${tile('i-steth', 'c-teal', 'Total nurses', t.nurses, `${num(o.assignedNurses)} currently assigned`, 'v-teal')}
-          ${tile('i-users', 'c-teal', 'Self-tracking clients', care.selfTracking, `${pct(care.selfTracking, t.families)} of families`, 'v-teal')}
-          ${tile('i-heart', 'c-nurse', 'Nurse-assisted clients', care.nurseAssisted, `${pct(care.nurseAssisted, t.families)} of families`, 'v-nurse')}
-        </div>${pendingCard(o.pendingNurses, o.approvalDays)}${listCard('clients')}`;
+        <div class="tiles four">
+          ${tile('i-phone', 'c-purple', 'App accounts', t.appUsers, 'Accounts created in the app', 'v-purple')}
+          ${tile('i-baby', 'c-blue', 'Babies', t.babies, 'Registered baby profiles')}
+          ${tile('i-users', 'c-teal', 'Self-tracking', care.selfTracking, `${pct(care.selfTracking, t.families)} of families`, 'v-teal')}
+          ${tile('i-heart', 'c-nurse', 'Nurse-assisted', care.nurseAssisted, `${pct(care.nurseAssisted, t.families)} of families`, 'v-nurse')}
+        </div>${engagementCard(f)}${attentionCard(f)}${pendingCard(o.pendingNurses, o.approvalDays)}${listCard('clients')}`;
     },
     clients() {
-      const f = data.families;
-      if (!f) return loading();
-      const nurses = new Set(f.flatMap((x) => x.assignedNurses.map((n) => n.id)));
-      const assisted = f.filter((x) => x.assignedNurses.length).length;
-      return `${head('Clients', 'Every registered family, their babies and nurses.', `<button class="btn sm" data-add="client">${icon('i-useradd')}Add client</button>`)}
-        <div class="tiles four">
-          ${tile('i-users', 'c-purple', 'Total clients', f.length, null, 'v-purple')}
-          ${tile('i-baby', 'c-blue', 'Total babies', f.reduce((s, x) => s + x.babies, 0))}
-          ${tile('i-steth', 'c-teal', 'Assigned nurses', nurses.size, null, 'v-teal')}
-          ${tile('i-heart', 'c-nurse', 'Families with nurses', assisted, `${pct(assisted, f.length)} of families`, 'v-nurse')}
-        </div>${listCard('clients')}`;
+      if (!data.families) return loading();
+      return `${head('Families', 'Every registered family: follow-ups, babies and engagement.')}${listCard('clients')}`;
     },
-    nurses() {
-      const n = data.nurses;
-      if (!n) return loading();
-      return `${head('Nurses', 'Nurse accounts, their families and visits.', `<button class="btn sm" data-add="nurse">${icon('i-stethadd')}Add nurse</button>`)}
-        <div class="tiles four">
-          ${tile('i-steth', 'c-teal', 'Total nurses', n.length, null, 'v-teal')}
-          ${tile('i-check', 'c-green', 'Active this week', n.filter((x) => x.visits7 > 0).length, 'Visited a family in 7 days', 'v-green')}
-          ${tile('i-calcheck', 'c-purple', 'Visits in 7 days', n.reduce((s, x) => s + x.visits7, 0), null, 'v-purple')}
-          ${tile('i-clip', 'c-blue', 'Families assigned', n.reduce((s, x) => s + x.families, 0), 'Nurse–family pairs')}
-        </div>${listCard('nurses')}`;
+    log() {
+      if (!data.log) return loading();
+      return `${head('Activity log', 'Every change made in this dashboard: who, what and when.')}${listCard('log')}`;
     },
-    assignments() {
-      const a = data.assignments; const f = data.families;
-      if (!a || !f) return loading();
-      const withNurse = new Set(a.map((x) => x.clientId));
-      return `${head('Assignments', "Which nurse can open which family (they entered the parent's code).")}
-        <div class="tiles four">
-          ${tile('i-clip', 'c-purple', 'Active assignments', a.length, null, 'v-purple')}
-          ${tile('i-steth', 'c-teal', 'Nurses with families', new Set(a.map((x) => x.nurseId)).size, null, 'v-teal')}
-          ${tile('i-heart', 'c-nurse', 'Families with nurses', withNurse.size, null, 'v-nurse')}
-          ${tile('i-phone', 'c-teal', 'Families without a nurse', f.filter((x) => !withNurse.has(x.id)).length, 'Self-tracking', 'v-teal')}
-        </div>${listCard('assignments')}`;
-    },
+    family: () => familyPage(),
   };
 
   function afterRender() {
     const list = page === 'overview' ? 'clients' : page;
     if (LISTS[list] && $('list')) wireList(list);
     $('page').querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => show(b.dataset.go)));
-    $('page').querySelectorAll('[data-add]').forEach((b) => b.addEventListener('click', () => openAdd(b.dataset.add, b)));
-    $('page').querySelectorAll('[data-report]').forEach((b) => b.addEventListener('click', () => openReport(null, b)));
+    $('page').querySelectorAll('[data-baby]').forEach((b) => b.addEventListener('click', () => {
+      fam.babyId = b.dataset.baby;
+      $('page').querySelectorAll('[data-baby]').forEach((x) => x.setAttribute('aria-checked', String(x === b)));
+      loadBaby();
+    }));
+    if (page === 'family') loadBaby();
     wirePendingSearch();
+    wireAttention($('page'));
+    $('attSearch')?.addEventListener('input', (e) => {
+      $('attList').innerHTML = attentionList(attentionItems(data.families), e.target.value.trim().toLowerCase());
+      wireAttention($('attList'));
+    });
     $('page').querySelectorAll('[data-approve]').forEach((b) => b.addEventListener('click', () => decide(b.dataset.approve, 'approve', b)));
     $('page').querySelectorAll('[data-reject]').forEach((b) => b.addEventListener('click', () => {
       if (confirm(`Reject ${b.dataset.name}? They won't be able to log in, and they'll get an email saying so.`)) decide(b.dataset.reject, 'reject', b);
@@ -325,35 +419,17 @@
   }
   document.querySelectorAll('.side-nav button').forEach((b) => b.addEventListener('click', () => show(b.dataset.page)));
 
-  // ---------- Dialog plumbing ----------
-  let returnFocus = null;
-  function openDialog(id, from) {
-    returnFocus = from || null;
-    $(id).hidden = false;
-  }
-  function closeDialogs() {
-    ['dl', 'add'].forEach((id) => { $(id).hidden = true; });
-    if (returnFocus && document.body.contains(returnFocus)) returnFocus.focus();
-    returnFocus = null;
-  }
-  document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', closeDialogs));
-  ['dl', 'add'].forEach((id) => $(id).addEventListener('click', (e) => { if (e.target === $(id)) closeDialogs(); }));
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { closeDialogs(); closePopovers(); }
-    const open = ['dl', 'add'].map($).find((d) => !d.hidden);
-    if (e.key === 'Tab' && open) {
-      const f = [...open.querySelectorAll('button:not([disabled]), input, select')].filter((x) => x.offsetParent);
-      if (!f.length) return;
-      if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
-      else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
-    }
-  });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePopovers(); });
 
-  // ---------- Monthly report (the app's own report, built in this browser) ----------
+  // ---------- Family page (click a client row): baby details, daily and monthly reports ----------
+  // Reports are the app's own (report.js), built in this browser from the baby's synced records.
   const recordsCache = new Map();
-  let rep = { family: null, months: [] };
-  const monthKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  const fam = { id: null, babyId: null, view: 'day', day: '', month: '', from: 'overview' };
+  const pad = (n) => String(n).padStart(2, '0');
+  const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const monthKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
   const monthName = (key) => { const [y, m] = key.split('-').map(Number); return new Date(y, m - 1, 1).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }); };
+  const famOf = () => (data.families || []).find((f) => f.id === fam.id);
 
   async function babyRecords(familyId, babyId) {
     const k = `${familyId}:${babyId}`;
@@ -368,192 +444,195 @@
   };
   const timeOf = (kind, x) => { const v = TIME[kind]?.(x); const t = v ? new Date(v) : null; return t && !Number.isNaN(t.getTime()) ? t : null; };
   // Reports start the day the family registered: entries dated earlier (e.g. the birth weight) are left out.
-  const registeredDay = () => { const d = new Date(rep.family?.created || 0); d.setHours(0, 0, 0, 0); return d; };
-  function sinceRegistered(records) {
-    const from = registeredDay();
+  const registeredDay = (f) => { const d = new Date(f?.created || 0); d.setHours(0, 0, 0, 0); return d; };
+  function sinceRegistered(records, f) {
+    const from = registeredDay(f);
     return Object.fromEntries(Object.entries(records || {}).map(([k, list]) => [k,
       Array.isArray(list) && TIME[k] ? list.filter((x) => { const t = timeOf(k, x); return !t || t >= from; }) : list]));
   }
-  // True when the baby has at least one dated entry from the registration day on.
-  const hasEntries = (records) => Object.entries(sinceRegistered(records)).some(([k, list]) => Array.isArray(list) && list.some((x) => timeOf(k, x)));
-  const chosenBabies = () => {
-    const v = document.querySelector('input[name="dlBaby"]:checked')?.value;
-    return !rep.family ? [] : v === 'all' ? rep.family.babyList : rep.family.babyList.filter((b) => b.id === v);
-  };
 
-  async function refreshMonths() {
-    const babies = chosenBabies();
-    const sel = $('dlMonth');
-    $('dlErr').textContent = '';
-    if (!babies.length) { sel.innerHTML = ''; $('dlGo').disabled = true; return; }
-    sel.innerHTML = '<option>Loading months…</option>';
-    sel.disabled = true; $('dlGo').disabled = true;
-    try {
-      const all = await Promise.all(babies.map((b) => babyRecords(rep.family.id, b.id)));
-      // Every month from the family's registration to this month, newest first.
-      const months = [];
-      if (all.some((r) => hasEntries(r.records))) {
-        const first = monthKey(registeredDay());
-        for (let d = new Date(); monthKey(d) >= first; d = new Date(d.getFullYear(), d.getMonth() - 1, 1)) months.push(monthKey(d));
-      }
-      if (!months.length) {
-        sel.innerHTML = '<option>No records yet</option>';
-        $('dlErr').textContent = 'Nothing has been recorded for this baby since the family registered, so there is no report yet.';
-        $('dlName').textContent = '';
-        return;
-      }
-      const keep = sel.dataset.keep;
-      sel.innerHTML = months.map((m) => `<option value="${m}" ${m === keep ? 'selected' : ''}>${esc(monthName(m))}</option>`).join('');
-      sel.disabled = false; $('dlGo').disabled = false;
-      updateReportName();
-    } catch (err) {
-      sel.innerHTML = '';
-      $('dlErr').textContent = err.message;
-    }
-  }
-  function updateReportName() {
-    const babies = chosenBabies(); const m = $('dlMonth').value;
-    if (!m || !babies.length) { $('dlName').textContent = ''; return; }
-    const who = babies.length > 2 ? 'All babies' : babies.map((b) => b.name).join('_');
-    $('dlName').textContent = `File: Cradlewell_${who}_${monthName(m)}.pdf`;
-  }
-
-  function fillFamily(fam) {
-    rep.family = fam;
-    $('dlClient').textContent = fam ? `Client: ${fam.name} · ${fam.code}` : 'Choose a client';
-    const babies = fam ? fam.babyList : [];
-    const all = babies.length === 2 ? 'Both babies' : `All ${babies.length} babies`;
-    $('dlBabies').innerHTML = babies.map((b, i) => `<label class="radio"><input type="radio" name="dlBaby" value="${esc(b.id)}" ${i === 0 ? 'checked' : ''}>${esc(b.name)}</label>`).join('')
-      + (babies.length > 1 ? `<label class="radio"><input type="radio" name="dlBaby" value="all">${esc(all)}</label>` : '');
-    $('dlBabyLabel').textContent = babies.length > 1 ? 'Select baby' : 'Baby';
-    $('dlBabySec').hidden = !fam;
-    $('dlMonth').dataset.keep = monthKey(new Date());
-    refreshMonths();
-  }
-  function openReport(familyId, from) {
-    const withBabies = (data.families || []).filter((f) => f.babies > 0);
-    $('dlPickSec').hidden = familyId != null;
-    $('dlName').textContent = ''; $('dlErr').textContent = '';
-    if (familyId == null) {
-      $('dlPick').innerHTML = withBabies.length
-        ? withBabies.map((f) => `<option value="${f.id}">${esc(f.name)} · ${esc(f.code)}</option>`).join('')
-        : '<option value="">No family has a baby yet</option>';
-      fillFamily(withBabies[0] || null);
-    } else {
-      fillFamily(data.families.find((f) => f.id === familyId) || null);
-    }
-    openDialog('dl', from);
-    (familyId == null ? $('dlPick') : document.querySelector('input[name="dlBaby"]:checked') || $('dlGo')).focus();
-  }
-  $('dlPick').addEventListener('change', () => fillFamily(data.families.find((f) => f.id === Number($('dlPick').value)) || null));
-  $('dlBabies').addEventListener('change', refreshMonths);
-  $('dlMonth').addEventListener('change', () => { $('dlMonth').dataset.keep = $('dlMonth').value; updateReportName(); });
-
-  // Several babies: one document, each report on its own pages.
-  function combine(htmls) {
-    if (htmls.length === 1) return htmls[0];
-    const docs = htmls.map((h) => new DOMParser().parseFromString(h, 'text/html'));
-    const headHtml = docs[0].head.innerHTML;
-    const bodies = docs.map((d) => d.body.innerHTML).join('<div style="break-before:page;page-break-before:always"></div>');
-    return `<!doctype html><html><head>${headHtml}</head><body>${bodies}</body></html>`;
-  }
-  function printHtml(html, name) {
-    return new Promise((resolve) => {
-      const frame = $('printFrame');
-      const titled = html.replace(/<title>[^<]*<\/title>/i, '').replace(/<head>/i, `<head><title>${esc(name)}</title>`);
-      frame.onload = () => {
-        const w = frame.contentWindow;
-        const before = document.title;
-        // Chrome and Edge name the saved PDF after the page title.
-        document.title = name;
-        setTimeout(() => {
-          w.focus(); w.print();
-          document.title = before;
-          resolve();
-        }, 250);
-      };
-      frame.srcdoc = titled;
+  function openFamily(id) {
+    const f = (data.families || []).find((x) => x.id === id);
+    if (!f) return;
+    Object.assign(fam, {
+      id, babyId: f.babyList.length === 1 ? f.babyList[0].id : null, view: 'day',
+      day: ymd(new Date()), month: monthKey(new Date()), from: page === 'family' ? fam.from : page,
     });
+    show('family');
+    window.scrollTo(0, 0);
   }
-  $('dlGo').addEventListener('click', async () => {
-    const babies = chosenBabies(); const m = $('dlMonth').value;
-    if (!babies.length || !m || !window.CradlewellReport) return;
-    const btn = $('dlGo'); const label = btn.innerHTML;
-    btn.disabled = true; btn.textContent = 'Preparing report…'; $('dlErr').textContent = '';
-    try {
-      const [y, mo] = m.split('-').map(Number);
-      const month = new Date(y, mo - 1, 15);
-      const results = await Promise.all(babies.map(async (b) => {
-        const { baby, records } = await babyRecords(rep.family.id, b.id);
-        return window.CradlewellReport.buildMonthReport({ baby, records: sinceRegistered(records), month });
-      }));
-      const ok = results.filter((r) => r.html);
-      if (!ok.length) throw new Error(results[0]?.empty || 'Nothing was recorded that month.');
-      const who = babies.length > 2 ? 'All babies' : babies.map((b) => b.name).join('_');
-      const name = ok.length === 1 && babies.length === 1 ? ok[0].name : `Cradlewell_${who}_${monthName(m)}`;
-      closeDialogs();
-      await printHtml(combine(ok.map((r) => r.html)), name);
-    } catch (err) {
-      $('dlErr').textContent = err.message;
-    } finally {
-      btn.innerHTML = label; btn.disabled = false;
-    }
-  });
 
-  // ---------- Add client / add nurse ----------
-  const ADD = {
-    client: {
-      title: 'Add client', sub: 'Register a new family', icon: 'i-useradd', button: 'Add client',
-      fields: [['name', 'Client name', 'text', 'e.g. Priya Sharma', 'name'], ['phone', 'Phone number', 'tel', '98765 43210', 'tel'], ['email', "Parent's email (optional)", 'email', 'parent@example.com', 'email']],
-      send: (v) => call('/clients', { method: 'POST', body: { name: v.name, phone: v.phone, email: v.email || undefined } }),
-      done: (r) => `<div class="ok">${esc(r.name)} is registered as <b>${esc(r.code)}</b> (${esc(r.phoneMasked)}). A nurse opens the family with the parent's emailed code${r.email ? '' : '; the nurse adds the parent\'s email the first time'}.</div>`,
-    },
-    nurse: {
-      title: 'Add nurse', sub: 'Create a nurse account', icon: 'i-stethadd', button: 'Create nurse account',
-      fields: [['name', 'Full name', 'text', 'e.g. Anusha Reddy', 'name'], ['email', 'Email', 'email', 'nurse@example.com', 'email'], ['phone', 'Phone number', 'tel', '98765 43210', 'tel']],
-      send: (v) => call('/nurses', { method: 'POST', body: v }),
-      done: (r) => `<div class="ok">${esc(r.name)} can now log in to the app as a <b>Nurse</b> with ${esc(r.email)} and this password. Share it with them privately; they can change it in the app. It is shown only now.</div>
-        <div class="secret" style="margin-top:10px"><span id="newPw">${esc(r.password)}</span><button class="btn ghost sm" type="button" id="copyPw">${icon('i-copy')}Copy</button></div>`,
-    },
-  };
-  let addKind = null;
-  function openAdd(kind, from) {
-    addKind = kind; const a = ADD[kind];
-    $('addTitle').textContent = a.title; $('addSub').textContent = a.sub;
-    $('addIcon').innerHTML = `<use href="#${a.icon}"/>`;
-    $('addFields').innerHTML = a.fields.map(([id, label, type, ph, ac]) =>
-      `<label class="lbl" for="f-${id}">${esc(label)}</label><input class="input" id="f-${id}" name="${id}" type="${type}" placeholder="${esc(ph)}" autocomplete="${ac}" ${id === 'email' && kind === 'client' ? '' : 'required'}>`).join('');
-    $('addGo').textContent = a.button; $('addGo').hidden = false; $('addGo').disabled = false;
-    $('addErr').textContent = ''; $('addDone').innerHTML = '';
-    openDialog('add', from);
-    $('f-name').focus();
+  const fact = (k, v) => `<div class="fact"><span>${esc(k)}</span><b>${v}</b></div>`;
+  function familyPage() {
+    if (!data.families) return loading();
+    const f = famOf();
+    const back = `<button class="backlink" type="button" data-go="${esc(fam.from)}">${icon('i-back')}${esc(TITLES[fam.from] || 'Back')}</button>`;
+    if (!f) return `${back}${head('Family')}<div class="card"><p class="empty">This family was not found.</p></div>`;
+    const nurses = f.assignedNurses.map((n) => n.name).join(', ');
+    const { flags } = followUp(f);
+    return `${back}${head(f.name, f.code)}
+      ${flags.length ? `<div class="card fam-att"><div class="cardhead"><h2>Needs attention</h2><span class="count">${flags.length}</span>
+          <div class="att-act">${contactedRecently(f)
+            ? `<span class="pill p-good">${icon('i-ok')}${contactedText(f.lastContact)}</span><button class="btn sm ghost" type="button" data-uncontact="${f.lastContact.id}" data-fam="${f.id}">Undo</button>`
+            : `<button class="btn sm" type="button" data-contacted="${f.id}">${icon('i-ok')}Mark contacted</button>`}</div></div>
+        <ul class="alist">${flags.map(([c, t, d]) => `<li><span class="pill ${c}">${esc(t)}</span>${d ? `<span>${esc(d)}</span>` : ''}</li>`).join('')}</ul></div>` : ''}
+      <div class="card"><div class="facts">
+        ${fact('Phone number', esc(phone(f.phone)))}
+        ${fact('Email', f.email ? `<span class="clip" title="${esc(f.email)}">${esc(f.email)}</span>` : '<span class="dim">No email yet</span>')}
+        ${fact('Registered on', esc(fmtDay(f.created)))}
+        ${fact('Care type', carePill(f.assignedNurses.length))}
+        ${fact('Last contacted', f.lastContact ? contactedText(f.lastContact) : '<span class="dim">Not yet</span>')}
+      </div></div>
+      <div class="card"><div class="cardhead"><h2 id="babyPickLbl">Select baby</h2></div>
+        ${f.babyList.length
+          ? `<div class="chips" role="radiogroup" aria-labelledby="babyPickLbl">${f.babyList.map((b) =>
+            `<button class="chip" type="button" role="radio" aria-checked="${b.id === fam.babyId}" data-baby="${esc(b.id)}">${icon('i-baby')}${esc(b.name)}</button>`).join('')}</div>`
+          : '<p class="empty">This family has not added a baby yet.</p>'}
+        <div id="famBaby"></div>
+      </div>
+      <div id="famReport"></div>`;
   }
-  $('addForm').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const a = ADD[addKind];
-    const v = Object.fromEntries(a.fields.map(([id]) => [id, $(`f-${id}`).value.trim()]));
-    const missing = a.fields.find(([id]) => !v[id] && !(id === 'email' && addKind === 'client'));
-    if (missing) { $('addErr').textContent = `Enter the ${missing[1].toLowerCase()}.`; $(`f-${missing[0]}`).focus(); return; }
-    $('addGo').disabled = true; $('addErr').textContent = '';
+
+  // Up to 30 days: "12 days". Older: calendar months and the days left, e.g. "1 month 20 days".
+  function ageText(dob) {
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const days = Math.max(0, Math.round((today - dob) / 864e5));
+    const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+    if (days <= 30) return plural(days, 'day');
+    let months = (today.getFullYear() - dob.getFullYear()) * 12 + today.getMonth() - dob.getMonth();
+    if (today.getDate() < dob.getDate()) months -= 1;
+    // The month-birthday, on the month's last day when it is shorter (born 31 Jan -> 28 Feb).
+    const y = dob.getFullYear(); const m = dob.getMonth() + months;
+    const anchor = new Date(y, m, Math.min(dob.getDate(), new Date(y, m + 1, 0).getDate()));
+    const rest = Math.round((today - anchor) / 864e5);
+    return rest ? `${plural(months, 'month')} ${plural(rest, 'day')}` : plural(months, 'month');
+  }
+
+  function babyFacts(baby) {
+    const dob = window.CradlewellReport?.parseDob(baby.dob) || null; // stored as DD/MM/YYYY
+    const age = dob ? ageText(dob) : '—';
+    const gender = { girl: 'Girl', boy: 'Boy' }[baby.gender] || '—';
+    return `<div class="facts babyfacts">
+      ${fact('Baby name', esc(baby.name || 'Baby'))}
+      ${fact('Date of birth', dob ? esc(fmtDay(dob)) : '—')}
+      ${fact('Age', esc(age))}
+      ${fact('Gender', esc(gender))}
+      ${fact('Birth weight', baby.birthWeight ? esc(`${baby.birthWeight} ${baby.weightUnit || 'kg'}`) : '—')}
+    </div>`;
+  }
+
+  async function loadBaby() {
+    const f = famOf(); const box = $('famBaby'); const out = $('famReport');
+    if (!f || !box) return;
+    out.innerHTML = '';
+    if (!fam.babyId) { box.innerHTML = '<p class="hint">Choose a baby to see their details and reports.</p>'; return; }
+    const want = fam.babyId;
+    box.innerHTML = '<p class="empty">Loading…</p>';
     try {
-      const r = await a.send(v);
-      $('addFields').querySelectorAll('input').forEach((i) => { i.disabled = true; });
-      $('addGo').hidden = true;
-      $('addDone').innerHTML = a.done({ ...r, email: r.email || v.email });
-      const copy = $('copyPw');
-      if (copy) copy.addEventListener('click', async () => { try { await navigator.clipboard.writeText(r.password); copy.textContent = 'Copied'; } catch (_) { /* select by hand */ } });
-      load();
+      const { baby, records } = await babyRecords(f.id, want);
+      if (fam.babyId !== want || $('famBaby') !== box) return; // another baby was chosen meanwhile
+      box.innerHTML = babyFacts(baby);
+      out.innerHTML = reportCard(f);
+      wireReport(f, baby, sinceRegistered(records, f));
     } catch (err) {
-      $('addErr').textContent = err.message;
-      $('addGo').disabled = false;
+      if ($('famBaby') === box) box.innerHTML = `<p class="derr">${esc(err.message)}</p>`;
     }
-  });
+  }
+
+  function reportCard(f) {
+    const today = new Date(); const reg = registeredDay(f);
+    const min = ymd(reg); const max = ymd(today);
+    if (fam.day < min) fam.day = min;
+    if (fam.day > max) fam.day = max;
+    const months = [];
+    for (let d = new Date(today.getFullYear(), today.getMonth(), 1); monthKey(d) >= monthKey(reg); d = new Date(d.getFullYear(), d.getMonth() - 1, 1)) months.push(monthKey(d));
+    if (!months.includes(fam.month)) [fam.month] = months;
+    const tab = (v, label) => `<button class="tab" type="button" role="tab" aria-selected="${fam.view === v}" data-view="${v}">${label}</button>`;
+    return `<div class="card">
+      <div class="cardhead"><h2>Reports</h2><div class="tabs" role="tablist" aria-label="Report type">${tab('day', 'Daily report')}${tab('month', 'Monthly report')}</div></div>
+      <div class="rbar">
+        ${fam.view === 'day'
+          ? `<label class="rfield"><span>Date</span><input class="input" type="date" id="repDay" min="${min}" max="${max}" value="${fam.day}"></label>`
+          : `<label class="rfield"><span>Month</span><select class="select" id="repMonth">${months.map((m) => `<option value="${m}" ${m === fam.month ? 'selected' : ''}>${esc(monthName(m))}</option>`).join('')}</select></label>`}
+        <button class="btn sm" type="button" id="repPdf">${icon('i-down')}Download PDF</button>
+      </div>
+      <p class="hint">Reports include entries from the day the family registered (${esc(fmtDay(f.created))}) onwards.</p>
+      <div id="repWarn"></div>
+      <iframe class="repview" id="repView" title="Report preview" hidden></iframe>
+    </div>`;
+  }
+
+  function wireReport(f, baby, records) {
+    let current = null;
+    const build = () => {
+      const R = window.CradlewellReport;
+      if (!R) return { empty: 'The report code did not load. Refresh the page.' };
+      if (fam.view === 'day') {
+        if (!fam.day) return { empty: 'Choose a date.' };
+        const [y, m, d] = fam.day.split('-').map(Number);
+        return R.buildDayReport({ baby, records, day: new Date(y, m - 1, d) });
+      }
+      const [y, m] = fam.month.split('-').map(Number);
+      return R.buildMonthReport({ baby, records, month: new Date(y, m - 1, 15) });
+    };
+    const render = () => {
+      try { current = build(); } catch (err) { current = { empty: `The report could not be built: ${err.message}` }; }
+      const view = $('repView');
+      $('repPdf').disabled = !current.html;
+      $('repWarn').innerHTML = current.html ? '' : `<div class="warnbox" role="status">${icon('i-alert')}<span>${esc(current.empty || 'No data available.')} Choose another ${fam.view === 'day' ? 'date' : 'month'}.</span></div>`;
+      view.hidden = !current.html;
+      if (current.html) {
+        // Grows to the report's full height (re-measured when the width changes), so it has no inner scrollbar.
+        view.onload = () => {
+          try {
+            const doc = view.contentDocument;
+            const fit = () => { view.style.height = `${doc.documentElement.scrollHeight + view.offsetHeight - view.clientHeight}px`; }; // + the border
+            fit();
+            new ResizeObserver(fit).observe(doc.body);
+          } catch (_) { /* keeps its CSS height */ }
+        };
+        view.srcdoc = current.html;
+      }
+    };
+    $('famReport').querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => {
+      if (fam.view === b.dataset.view) return;
+      fam.view = b.dataset.view;
+      $('famReport').innerHTML = reportCard(f);
+      wireReport(f, baby, records);
+    }));
+    $('repDay')?.addEventListener('change', (e) => { fam.day = e.target.value; render(); });
+    $('repMonth')?.addEventListener('change', (e) => { fam.month = e.target.value; render(); });
+    $('repPdf').addEventListener('click', () => { if (current?.html) printHtml(current.html, current.name); });
+    render();
+  }
+
+  function printHtml(html, name) {
+    const frame = $('printFrame');
+    const titled = html.replace(/<title>[^<]*<\/title>/i, '').replace(/<head>/i, `<head><title>${esc(name)}</title>`);
+    frame.onload = () => {
+      const w = frame.contentWindow;
+      const before = document.title;
+      // Chrome and Edge name the saved PDF after the page title.
+      document.title = name;
+      setTimeout(() => { w.focus(); w.print(); document.title = before; }, 250);
+    };
+    frame.srcdoc = titled;
+  }
+
+  async function markContacted(b, undo) {
+    b.disabled = true;
+    try {
+      if (undo) await call(`/families/${b.dataset.fam}/contacted/${b.dataset.uncontact}`, { method: 'DELETE' });
+      else await call(`/families/${b.dataset.contacted}/contacted`, { method: 'POST' });
+    } catch (err) { alert(err.message); }
+    await load();
+  }
 
   // ---------- Loading ----------
   async function load() {
     try {
-      const [o, f, n, a] = await Promise.all([call('/overview'), call('/families'), call('/nurses'), call('/assignments')]);
-      data.overview = o; data.families = f.families; data.nurses = n.nurses; data.assignments = a.assignments;
+      const [o, f, l, h] = await Promise.all([call('/overview'), call('/families'), call('/log'), call('/health')]);
+      data.overview = o; data.families = f.families; data.log = l.log; data.healthFlags = healthFlags(h.babies);
       recordsCache.clear();
       bell();
       show(page);

@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import AsyncStorage from '../lib/storage';
+import { persistSessions } from './persistSessions';
 import { uid, secondsWithinToday } from '../utils/formatters';
 
 const key = (babyId) => `@cw_sleep_${babyId}`;
@@ -27,12 +28,6 @@ export function classifyIsNap(startTime, totalSecs) {
   return !(startedAtNight && totalSecs >= 2 * 3600);
 }
 
-function persistSessions(sessions) {
-  const op = Object.keys(sessions).length
-    ? AsyncStorage.setItem(SESSION_KEY, JSON.stringify(sessions))
-    : AsyncStorage.removeItem(SESSION_KEY);
-  op.catch(() => {});
-}
 
 const validSession = (x) => x && x.babyId && x.startTime;
 
@@ -43,7 +38,7 @@ export const useSleepStore = create((set, get) => {
     if (session) sessions[babyId] = session;
     else delete sessions[babyId];
     set({ sessions });
-    persistSessions(sessions);
+    persistSessions(SESSION_KEY, sessions);
   };
   const sessionOf = (babyId) => get().sessions[babyId] || null;
 

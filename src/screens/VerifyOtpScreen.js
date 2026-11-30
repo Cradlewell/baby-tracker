@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { countdown } from '../utils/formatters';
 import { APPROVAL_NOTICE } from '../constants/app';
 import { View, Text, StyleSheet } from 'react-native';
 
@@ -13,7 +14,6 @@ import { FONT_SIZE, FONT_WEIGHT } from '../constants/theme';
 
 const RESEND_AFTER = 30;
 const isClientEmail = (purpose, sentTo) => purpose === 'client' && sentTo === 'email';
-const fmt = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
 // One screen for every code:
 //   purpose 'registration' — the user's own phone, activates the account
@@ -121,7 +121,7 @@ export default function VerifyOtpScreen({ navigation, route }) {
         error={!!error}
       />
       <Text style={[styles.timer, expired && { color: COLORS.error }]}>
-        {expired ? 'Code expired — request a new one' : `Code expires in ${fmt(secsLeft)}`}
+        {expired ? 'Code expired — request a new one' : `Code expires in ${countdown(secsLeft)}`}
       </Text>
       <View style={{ height: 8 }} />
       <PrimaryButton
