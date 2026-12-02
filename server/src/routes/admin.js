@@ -24,7 +24,8 @@ const isAdmin = (role) => role === 'admin';
 
 const DAY = 86400000;
 
-adminRouter.post('/login', limiter('admin-login', 10), async (req, res) => {
+// 10 wrong passwords lock the login for 5 minutes; correct logins never count.
+adminRouter.post('/login', limiter('admin-login', 10, 5, 'Too many wrong passwords. Please wait 5 minutes and try again.', { failuresOnly: true }), async (req, res) => {
   const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
   const [rows] = email

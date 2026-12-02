@@ -171,7 +171,7 @@ authRouter.post('/register/verify', requireOtpEnabled, limiter('otp-verify', 20)
 // 2. Login with email and password.
 const LOGIN_LIMIT_MESSAGE = 'Too many login attempts. Please wait 15 minutes, or tap "Forgot password?" to set a new one.';
 
-authRouter.post('/login', limiter('login', 10, 15, LOGIN_LIMIT_MESSAGE), async (req, res) => {
+authRouter.post('/login', limiter('login', 10, 15, LOGIN_LIMIT_MESSAGE, { failuresOnly: true }), async (req, res) => {
   const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
   const password = typeof req.body?.password === 'string' ? req.body.password : '';
   const role = requireRole(req.body?.role);

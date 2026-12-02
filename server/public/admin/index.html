@@ -80,12 +80,6 @@
   .side-me > .icon { color: var(--muted); transform: rotate(180deg); flex: none; }
   .menu.up { top: auto; bottom: calc(100% - 2px); left: 8px; right: 8px; min-width: 0; }
   .menu .who b, .menu .who span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #pwDialog { border: 1px solid var(--line); border-radius: 20px; padding: 0; width: min(420px, calc(100% - 32px)); background: var(--card); color: var(--text); box-shadow: 0 24px 60px rgba(0,0,0,.25); }
-  #pwDialog::backdrop { background: rgba(20, 22, 45, .45); }
-  #pwDialog form, #pwDialog .done { padding: 24px; }
-  #pwDialog h2 { margin: 0 0 4px; font-size: 20px; }
-  #pwDialog p { margin: 0; color: var(--muted); font-size: 14px; }
-  .dlg-actions { display: flex; gap: 10px; justify-content: flex-end; margin-top: 8px; }
   .avatar { width: 40px; height: 40px; border-radius: 50%; background: var(--gradient); color: #fff; display: grid; place-items: center; font-weight: 800; flex: none; }
   .side-me b { display: block; } .side-me span { color: var(--muted); font-size: 13px; }
 
@@ -289,7 +283,6 @@
     <symbol id="i-alert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5 2.5 20h19z"/><path d="M12 10v4.5M12 17.5v.1"/></symbol>
     <symbol id="i-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/></symbol>
     <symbol id="i-eye-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10.6 5.6A9.6 9.6 0 0 1 12 5.5c6 0 9.5 6.5 9.5 6.5a17 17 0 0 1-2.6 3.4M6.6 6.6C4 8.3 2.5 12 2.5 12S6 18.5 12 18.5c1.9 0 3.5-.6 4.9-1.5"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2M3 3l18 18"/></symbol>
-    <symbol id="i-key" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4.5"/><path d="M11.2 11.8 20 3M16.5 6.5l2.5 2.5M14 9l2 2"/></symbol>
     <symbol id="i-ok" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
   </svg>
 
@@ -320,7 +313,6 @@
       <div class="pop side-pop">
         <div class="menu up" id="sideMenu" role="menu" hidden>
           <div class="who"><b id="sideMenuName">Admin</b><span id="sideMenuEmail"></span></div>
-          <button type="button" role="menuitem" id="changePw"><svg class="icon"><use href="#i-key"/></svg>Change password</button>
           <button type="button" role="menuitem" id="sideLogout"><svg class="icon"><use href="#i-out"/></svg>Log out</button>
         </div>
         <button class="side-me" id="sideMeBtn" type="button" aria-haspopup="menu" aria-expanded="false">
@@ -357,29 +349,6 @@
   </div>
 
   <iframe id="printFrame" title="Report to print" style="position:fixed;width:0;height:0;border:0;right:0;bottom:0" aria-hidden="true" tabindex="-1"></iframe>
-  <dialog id="pwDialog" aria-labelledby="pwTitle">
-    <form id="pwForm">
-      <h2 id="pwTitle">Change password</h2>
-      <p>Any other device logged in to this account is logged out.</p>
-      <label class="lbl" for="pwCurrent">Current password</label>
-      <input class="input" id="pwCurrent" type="password" autocomplete="current-password" required>
-      <label class="lbl" for="pwNew">New password</label>
-      <input class="input" id="pwNew" type="password" autocomplete="new-password" minlength="8" required aria-describedby="pwRule">
-      <p class="hint" id="pwRule">At least 8 characters, with a letter and a number.</p>
-      <label class="lbl" for="pwConfirm">Confirm new password</label>
-      <input class="input" id="pwConfirm" type="password" autocomplete="new-password" required>
-      <div class="err" id="pwErr" role="alert"></div>
-      <div class="dlg-actions">
-        <button class="btn ghost" type="button" id="pwCancel">Cancel</button>
-        <button class="btn" type="submit" id="pwSave">Save password</button>
-      </div>
-    </form>
-    <div class="done" id="pwDone" hidden>
-      <h2>Password changed</h2>
-      <p>Use the new password next time you log in. Other devices were logged out.</p>
-      <div class="dlg-actions"><button class="btn" type="button" id="pwClose">Done</button></div>
-    </div>
-  </dialog>
   <script src="report.js"></script>
   <script src="app.js"></script>
 </body>

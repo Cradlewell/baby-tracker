@@ -30,8 +30,7 @@
   const initial = (name) => (String(name || 'A').trim()[0] || 'A').toUpperCase();
 
   async function call(path, opts = {}) {
-    // Paths starting with "/" are admin API calls; others (like "../auth/password") are used as given.
-    const res = await fetch(path.startsWith('/') ? `${API}${path}` : path, {
+    const res = await fetch(`${API}${path}`, {
       method: opts.method || 'GET',
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       body: opts.body ? JSON.stringify(opts.body) : undefined,
@@ -50,7 +49,6 @@
   function showLogin(message) {
     token = null;
     store.set(TOKEN_KEY, null);
-    if ($('pwDialog').open) $('pwDialog').close();
     $('app').hidden = true;
     $('login').hidden = false;
     $('loginErr').textContent = message || '';
@@ -102,36 +100,6 @@
   }
   $('logout').addEventListener('click', logout);
   $('sideLogout').addEventListener('click', logout);
-
-  // ---------- Change password ----------
-  // The app's own endpoint: checks the current password, signs out other devices, keeps this one.
-  $('changePw').addEventListener('click', () => {
-    closePopovers();
-    $('pwForm').reset(); $('pwErr').textContent = '';
-    $('pwForm').hidden = false; $('pwDone').hidden = true;
-    $('pwDialog').showModal();
-  });
-  $('pwCancel').addEventListener('click', () => $('pwDialog').close());
-  $('pwClose').addEventListener('click', () => $('pwDialog').close());
-  $('pwForm').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    $('pwErr').textContent = '';
-    if ($('pwNew').value !== $('pwConfirm').value) { $('pwErr').textContent = 'The new passwords do not match.'; return; }
-    $('pwSave').disabled = true;
-    try {
-      await call('../auth/password', {
-        method: 'POST',
-        body: { currentPassword: $('pwCurrent').value, newPassword: $('pwNew').value, confirmPassword: $('pwConfirm').value },
-      });
-      $('pwForm').reset();
-      $('pwForm').hidden = true; $('pwDone').hidden = false;
-      $('pwClose').focus();
-    } catch (err) {
-      $('pwErr').textContent = err.message;
-    } finally {
-      $('pwSave').disabled = false;
-    }
-  });
 
   // ---------- Data ----------
   const data = { overview: null, families: null, log: null, healthFlags: null };
