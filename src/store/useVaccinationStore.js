@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import AsyncStorage from '../lib/storage';
 import { uid, parseDob } from '../utils/formatters';
+import { useBabyStore } from './useBabyStore';
 
 const key = (babyId) => `@cw_vaccination_${babyId}`;
 
@@ -81,6 +82,14 @@ export const useVaccinationStore = create((set, get) => {
     // (uploads for one list go in order), so the form never waits on a slow network.
     AsyncStorage.setItem(key(babyId), JSON.stringify(list)).catch(() => {});
   };
+  // The list as saved. A write before it arrived would save only part of it, and the sync would
+  // then delete the rest on the server, so it is loaded first.
+  const current = async (babyId) => {
+    if (!get().records[babyId]) {
+      await get().load(babyId, useBabyStore.getState().babies.find((b) => b.id === babyId)?.dob);
+    }
+    return get().records[babyId] || [];
+  };
 
   return {
     records: {},
@@ -103,7 +112,7 @@ export const useVaccinationStore = create((set, get) => {
     },
 
     markCompleted: async (babyId, vaccId, { notes = '', date } = {}) => {
-      const list = (get().records[babyId] || []).map((v) =>
+      const list = (await current(babyId)).map((v) =>
         v.id === vaccId
           ? { ...v, completed: true, completedDate: (date || new Date()).toISOString(), notes }
           : v
@@ -124,16 +133,16 @@ export const useVaccinationStore = create((set, get) => {
         notes,
         custom: true,
       };
-      await save(babyId, [...(get().records[babyId] || []), record]);
+      await save(babyId, [...(await current(babyId)), record]);
       return record;
     },
 
     removeCustom: async (babyId, vaccId) => {
-      await save(babyId, (get().records[babyId] || []).filter((v) => !(v.custom && v.id === vaccId)));
+      await save(babyId, (await current(babyId)).filter((v) => !(v.custom && v.id === vaccId)));
     },
 
     markNotCompleted: async (babyId, vaccId) => {
-      const list = (get().records[babyId] || []).map((v) =>
+      const list = (await current(babyId)).map((v) =>
         v.id === vaccId ? { ...v, completed: false, completedDate: null } : v
       );
       await save(babyId, list);

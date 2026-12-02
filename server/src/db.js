@@ -61,6 +61,15 @@ export async function withTransaction(_db, fn) {
   }
 }
 
+// Once a day: drop logins that ended over 90 days ago (the dashboard's activity counts look back
+// 30 days at most) and codes older than a week (the daily code limit looks back 1 day).
+export function tidy() {
+  return Promise.all([
+    db.query('DELETE FROM sessions WHERE COALESCE(revoked_at, expires_at) < now() - make_interval(days => 90)'),
+    db.query('DELETE FROM otp_codes WHERE created_at < now() - make_interval(days => 7)'),
+  ]);
+}
+
 export async function closePools() {
   await pool.end();
 }

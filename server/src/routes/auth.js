@@ -18,9 +18,6 @@ import { removeExpiredRequests } from '../approval.js';
 
 export const authRouter = Router();
 
-// Compared against when the email is unknown, so response time doesn't reveal which emails exist.
-const DUMMY_HASH = bcrypt.hashSync('not-a-real-password', 10);
-
 async function findUserByEmail(email) {
   const [rows] = await authDb.query(
     'SELECT id, full_name, phone, email, password_hash, verification_status, role, google_sub, approval_status FROM users WHERE email = ?',
@@ -181,7 +178,7 @@ authRouter.post('/login', limiter('login', 10, 15, LOGIN_LIMIT_MESSAGE), async (
   await removeExpiredRequests();
   const user = email ? await findUserByEmail(email) : null;
 
-  const ok = await bcrypt.compare(password, user ? user.password_hash : DUMMY_HASH);
+  const ok = !!user && await bcrypt.compare(password, user.password_hash);
   if (!user || !ok) {
     // The same answer whether or not the email has an account, so strangers can't find accounts.
     const left = req.rateLimit?.remaining;

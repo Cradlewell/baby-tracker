@@ -199,11 +199,12 @@ const DECISION_EMAIL = {
 for (const [action, status] of [['approve', 'approved'], ['reject', 'rejected']]) {
   adminRouter.post(`/nurses/:id/${action}`, async (req, res) => {
     const id = Number(req.params.id);
-    const [[nurse]] = await authDb.query(
-      "SELECT id, full_name, email FROM users WHERE id = ? AND role = 'nurse' AND approval_status = 'pending'", [id]
+    // One statement, so a double click or two admins at once decide only once.
+    const [{ rows: [nurse] }] = await authDb.query(
+      "UPDATE users SET approval_status = ? WHERE id = ? AND role = 'nurse' AND approval_status = 'pending' RETURNING full_name, email",
+      [status, id]
     );
     if (!nurse) throw notFound('nurse_not_pending', 'This nurse is not waiting for approval any more. Refresh the page.');
-    await authDb.query('UPDATE users SET approval_status = ? WHERE id = ?', [status, id]);
     await logAction(req, `nurse_${status}`, who(nurse));
     let emailed = true;
     try {

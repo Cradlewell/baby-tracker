@@ -17,7 +17,8 @@ export function createApp() {
   app.use(helmet());
   // The mobile app does not need CORS; only list origins for the web build (CORS_ORIGINS).
   if (config.corsOrigins.length) app.use(cors({ origin: config.corsOrigins }));
-  app.use(express.json({ limit: '20mb' }));
+  // Vercel refuses bodies over 4.5 MB with a non-JSON page: answer "too large" ourselves first.
+  app.use(express.json({ limit: '4mb' }));
   app.use((_req, res, next) => {
     res.set('Cache-Control', 'no-store');
     next();

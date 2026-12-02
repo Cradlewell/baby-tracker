@@ -1,5 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { api, isNetworkError } from './api';
+import { reportError } from './crashReporter';
+import { fingerprint, syncChanges } from './syncChanges';
 
 /**
  * Drop-in replacement for AsyncStorage used by the stores.
@@ -36,21 +38,6 @@ const cacheKey = (key) => `${prefix()}data:${key}`;
 const syncedKey = (key) => `${prefix()}synced:${key}`;
 const pendingKey = (key) => `${prefix()}pending:${key}`;
 
-// Small, fast fingerprint of a record, to detect which ones changed since the last sync.
-function fingerprint(item) {
-  const s = JSON.stringify(item);
-  let h1 = 0xdeadbeef;
-  let h2 = 0x41c6ce57;
-  for (let i = 0; i < s.length; i++) {
-    const c = s.charCodeAt(i);
-    h1 = Math.imul(h1 ^ c, 2654435761);
-    h2 = Math.imul(h2 ^ c, 1597334677);
-  }
-  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-  return (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(36);
-}
-
 const parseList = (json) => {
   try {
     const v = JSON.parse(json);
@@ -79,12 +66,7 @@ function enqueue(key, fn) {
 async function push(key, r) {
   const list = parseList(await AsyncStorage.getItem(cacheKey(key)));
   const syncedJson = await AsyncStorage.getItem(syncedKey(key));
-  const synced = syncedJson ? JSON.parse(syncedJson) : {};
-  const ids = new Set(list.map((it) => it.id));
-
-  const upsert = list.filter((it) => synced[it.id] !== fingerprint(it));
-  const del = Object.keys(synced).filter((id) => !ids.has(id));
-  await api.patch(r.path, { upsert, delete: del, order: list.map((it) => it.id) });
+  await api.patch(r.path, syncChanges(list, syncedJson ? JSON.parse(syncedJson) : {}));
   await saveSynced(key, list);
   await AsyncStorage.removeItem(pendingKey(key));
 }
@@ -100,7 +82,8 @@ async function tryPush(key, r) {
     }
     // The server rejected the data itself. Keep it marked unsent anyway: dropping the mark would
     // let the next download replace the phone's copy and silently lose the new entries.
-    console.warn(`Sync of ${key} rejected: ${err.message}`);
+    // Reported (record type and error code only, no personal data) so it shows on the dashboard.
+    reportError(new Error(`Sync of ${r.isBabies ? 'babies' : RECORD_RE.exec(key)?.[1]} refused: ${err.status} ${err.code}`));
     return false;
   }
 }

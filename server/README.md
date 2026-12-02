@@ -49,7 +49,6 @@ schema `app_test`, so they never touch real data.
 | `crash_reports` | App errors (no user or baby data), kept 90 days |
 | `clients` | Families: name, phone, the parent's account, the email for access codes |
 | `client_access` | Which nurse may open which family without a new code |
-| `client_visits` | One row per nurse, family and day, for the admin dashboard |
 | `babies` | Each baby's profile |
 | `monitoring_records` | Every feeding, sleep, diaper, medicine, growth, vaccination and health entry |
 

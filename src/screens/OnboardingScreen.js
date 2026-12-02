@@ -154,6 +154,7 @@ export default function OnboardingScreen({ navigation }) {
               value={form.name}
               onChangeText={(t) => setForm({ ...form, name: t })}
               autoFocus
+              maxLength={120}
               returnKeyType="next"
               onSubmitEditing={canContinue() ? goNext : undefined}
             />

@@ -1,8 +1,5 @@
-import { create } from 'zustand';
-import AsyncStorage from '../lib/storage';
+import { createLogStore } from './createLogStore';
 import { uid } from '../utils/formatters';
-
-const key = (babyId) => `@cw_diaper_${babyId}`;
 
 export const DIAPER_TYPES = {
   urine: { label: 'Urine', wet: true, stool: false },
@@ -42,46 +39,10 @@ export const URINE_COLOUR = 'pale';
 export const urineColourOf = (log) =>
   (['urine', 'both'].includes(log?.eventType || log?.type) ? findColor(URINE_COLORS, URINE_COLOUR) : null);
 
-export const useDiaperStore = create((set, get) => ({
-  logs: {},
-
-  load: async (babyId) => {
-    try {
-      const json = await AsyncStorage.getItem(key(babyId));
-      set((s) => ({ logs: { ...s.logs, [babyId]: json ? JSON.parse(json) : [] } }));
-    } catch (_) {}
-  },
-
-  addLog: async (babyId, entry) => {
-    const newEntry = {
-      id: uid(),
-      babyId,
-      ...entry,
-      createdAt: new Date().toISOString(),
-    };
-    // Newest event first, ordered by when it happened (times can be back-dated).
-    const updated = [newEntry, ...(get().logs[babyId] || [])].sort(
-      (a, b) => new Date(b.eventTime || b.createdAt) - new Date(a.eventTime || a.createdAt)
-    );
-    set((s) => ({ logs: { ...s.logs, [babyId]: updated } }));
-    try {
-      await AsyncStorage.setItem(key(babyId), JSON.stringify(updated));
-    } catch (_) {}
-    return newEntry;
-  },
-
-  getLogs: (babyId) => get().logs[babyId] || [],
-
-  getLastLog: (babyId) => (get().logs[babyId] || [])[0] || null,
-
-  removeBaby: async (babyId) => {
-    set((s) => {
-      const logs = { ...s.logs };
-      delete logs[babyId];
-      return { logs };
-    });
-    await AsyncStorage.removeItem(key(babyId)).catch(() => {});
-  },
-
-  reset: () => set({ logs: {} }),
-}));
+// Newest event first, ordered by when it happened (times can be back-dated).
+export const useDiaperStore = createLogStore('diaper', {
+  timeOf: (l) => l.eventTime || l.createdAt,
+  extend: ({ add }) => ({
+    addLog: (babyId, entry) => add(babyId, { id: uid(), babyId, ...entry, createdAt: new Date().toISOString() }),
+  }),
+});

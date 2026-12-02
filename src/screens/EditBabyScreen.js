@@ -118,6 +118,7 @@ export default function EditBabyScreen({ navigation, route }) {
           placeholder="Enter baby's name"
           placeholderTextColor={C.textMuted}
           autoCapitalize="words"
+          maxLength={120}
         />
 
         <Text style={[styles.label, { color: C.textSecondary }]}>DATE OF BIRTH</Text>

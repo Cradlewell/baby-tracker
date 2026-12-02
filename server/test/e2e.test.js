@@ -830,7 +830,7 @@ test('admin dashboard: only admin-role accounts log in; families, follow-ups, co
     assert.equal(ok.status, 200, JSON.stringify(ok.body));
     const token = ok.body.token;
 
-    // A nurse who works in a family's records today: one visit (however many requests).
+    // A nurse working in a family's records.
     const famPhone = phone();
     const famId = await createClient('Visit Fam', famPhone);
     const nurseEmail = `vic+e2e${uniq}@example.com`;
@@ -976,9 +976,10 @@ test('nurse approval: a new nurse waits, the admin approves or rejects, and the 
     assert.equal((await call('POST', `/admin/api/nurses/${idA}/approve`, { token })).status, 404, 'already decided');
     await login(nurseA);
 
-    const rj = await call('POST', `/admin/api/nurses/${idB}/reject`, { token });
-    assert.equal(rj.status, 200);
-    assert.ok(memoryMailbox.some((m) => m.to === nurseB));
+    // A double click decides once: one answer is 200, the other 404, and one email goes out.
+    const twice = await Promise.all([1, 2].map(() => call('POST', `/admin/api/nurses/${idB}/reject`, { token })));
+    assert.deepEqual(twice.map((r) => r.status).sort(), [200, 404]);
+    assert.equal(memoryMailbox.filter((m) => m.to === nurseB).length, 1);
     const no = await call('POST', '/auth/login', { body: { email: nurseB, password: 'Passw0rd!', role: 'nurse' } });
     assert.equal(no.body.error.code, 'approval_rejected');
     // A rejected nurse can't sign up again with the same email.

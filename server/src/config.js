@@ -48,7 +48,8 @@ if (env === 'production' && emailProvider !== 'smtp') {
 export const config = {
   env,
   port: Number(process.env.PORT || 4000),
-  trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
+  // On Vercel, its edge is the one proxy in front and sets X-Forwarded-For to the visitor's address.
+  trustProxy: parseTrustProxy(process.env.TRUST_PROXY || (process.env.VERCEL ? '1' : '')),
   corsOrigins: (process.env.CORS_ORIGINS || '').split(',').map((s) => s.trim()).filter(Boolean),
 
   // Supabase (PostgreSQL). The app's tables live in the schema DB_SCHEMA.

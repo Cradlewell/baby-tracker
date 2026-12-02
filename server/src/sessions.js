@@ -40,9 +40,13 @@ export async function requireAuth(req, _res, next) {
   const match = /^Bearer ([A-Za-z0-9_-]{20,100})$/.exec(header);
   if (!match) return next(unauthorized('not_logged_in', 'Please log in.'));
 
+  // Also answers what requireClient needs (does the open family exist, may this nurse open it),
+  // so a data request costs one read instead of three.
   const [rows] = await authDb.query(
-    `SELECT s.id, s.user_id, s.client_id, u.full_name, u.email, u.phone, u.role, u.verification_status, u.google_sub, u.approval_status
-       FROM sessions s JOIN users u ON u.id = s.user_id
+    `SELECT s.id, s.user_id, s.client_id, u.full_name, u.email, u.phone, u.role, u.verification_status, u.google_sub, u.approval_status,
+            c.id IS NOT NULL AS client_exists,
+            EXISTS (SELECT 1 FROM client_access a WHERE a.user_id = s.user_id AND a.client_id = s.client_id AND ${ACTIVE}) AS client_access
+       FROM sessions s JOIN users u ON u.id = s.user_id LEFT JOIN clients c ON c.id = s.client_id
       WHERE s.token_hash = ? AND s.revoked_at IS NULL AND s.expires_at > now()`,
     [hashToken(match[1])]
   );
@@ -57,6 +61,8 @@ export async function requireAuth(req, _res, next) {
     sessionId: s.id,
     userId: s.user_id,
     clientId: s.client_id,
+    clientExists: s.client_exists,
+    clientAccess: s.client_access,
     role: s.role,
     user: { id: s.user_id, fullName: s.full_name, email: s.email, phone: s.phone, role: s.role, google: !!s.google_sub },
   };
@@ -173,34 +179,22 @@ export async function rememberedClient(userId) {
   return rows[0] || null;
 }
 
-// A nurse working in a family's records counts as a visit, once per nurse, family and day (India
-// time). Remembered in memory so only the first request of the day writes.
-const visitSeen = new Set();
+// Today's date in India (YYYY-MM-DD), or the date of the time `ms`.
 export const indiaDate = (ms = Date.now()) => new Date(ms + 330 * 60000).toISOString().slice(0, 10);
-function recordVisit(userId, clientId) {
-  const day = indiaDate();
-  const key = `${userId}:${clientId}:${day}`;
-  if (visitSeen.has(key)) return;
-  if (visitSeen.size > 5000) visitSeen.clear();
-  visitSeen.add(key);
-  clientsDb.query('INSERT INTO client_visits (user_id, client_id, visit_date) VALUES (?, ?, ?) ON CONFLICT DO NOTHING', [userId, clientId, day])
-    .catch(() => visitSeen.delete(key));
-}
 
 // Middleware: requires a client opened in this session (by its phone number) that still exists,
 // and, for a nurse while codes are on, an access that has not expired or been revoked.
 export async function requireClient(req, _res, next) {
-  const { clientId, sessionId, userId, role } = req.auth;
+  const { clientId, sessionId, role } = req.auth;
   if (!clientId) return next(forbidden('client_not_verified', "Enter the client's phone number first."));
-  if (!(await findClientById(clientId))) {
+  if (!req.auth.clientExists) {
     await setSessionClient(sessionId, null);
     return next(forbidden('client_not_found', 'This client no longer exists.'));
   }
-  if (role === 'nurse' && codesOn() && !(await hasClientAccess(userId, clientId))) {
+  if (role === 'nurse' && codesOn() && !req.auth.clientAccess) {
     await setSessionClient(sessionId, null);
     return next(forbidden('client_access_ended',
       "Your access to this family has ended. Enter their phone number to send the parent a new code."));
   }
-  if (role === 'nurse') recordVisit(userId, clientId);
   next();
 }
