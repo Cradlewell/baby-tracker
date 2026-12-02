@@ -30,7 +30,8 @@
   const initial = (name) => (String(name || 'A').trim()[0] || 'A').toUpperCase();
 
   async function call(path, opts = {}) {
-    const res = await fetch(`${API}${path}`, {
+    // Paths starting with "/" are admin API calls; others (like "../auth/password") are used as given.
+    const res = await fetch(path.startsWith('/') ? `${API}${path}` : path, {
       method: opts.method || 'GET',
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       body: opts.body ? JSON.stringify(opts.body) : undefined,
@@ -49,10 +50,19 @@
   function showLogin(message) {
     token = null;
     store.set(TOKEN_KEY, null);
+    if ($('pwDialog').open) $('pwDialog').close();
     $('app').hidden = true;
     $('login').hidden = false;
     $('loginErr').textContent = message || '';
   }
+  // Eye button: show or hide the password while typing it.
+  const showPassword = (show) => {
+    $('password').type = show ? 'text' : 'password';
+    $('pwToggle').setAttribute('aria-pressed', String(show));
+    $('pwToggle').setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+    $('pwToggle').querySelector('use').setAttribute('href', show ? '#i-eye-off' : '#i-eye');
+  };
+  $('pwToggle').addEventListener('click', () => showPassword($('password').type === 'password'));
   $('loginForm').addEventListener('submit', async (e) => {
     e.preventDefault();
     $('loginBtn').disabled = true;
@@ -64,6 +74,7 @@
       store.set(TOKEN_KEY, r.token);
       store.set(ME_KEY, JSON.stringify({ name: r.name, email }));
       $('password').value = '';
+      showPassword(false);
       start();
     } catch (err) {
       $('loginErr').textContent = err.message;
@@ -80,13 +91,46 @@
   }
   const setMe = popover('meBtn', 'meMenu');
   const setBell = popover('bellBtn', 'bellMenu');
-  function closePopovers() { setMe(false); setBell(false); }
+  const setSide = popover('sideMeBtn', 'sideMenu');
+  function closePopovers() { setMe(false); setBell(false); setSide(false); }
   document.addEventListener('click', (e) => { if (!e.target.closest('.pop')) closePopovers(); });
   $('refresh').addEventListener('click', () => { closePopovers(); load(); });
-  $('logout').addEventListener('click', async () => {
+  async function logout() {
     closePopovers();
     try { await call('/logout', { method: 'POST' }); } catch (_) { /* ends locally anyway */ }
     showLogin('');
+  }
+  $('logout').addEventListener('click', logout);
+  $('sideLogout').addEventListener('click', logout);
+
+  // ---------- Change password ----------
+  // The app's own endpoint: checks the current password, signs out other devices, keeps this one.
+  $('changePw').addEventListener('click', () => {
+    closePopovers();
+    $('pwForm').reset(); $('pwErr').textContent = '';
+    $('pwForm').hidden = false; $('pwDone').hidden = true;
+    $('pwDialog').showModal();
+  });
+  $('pwCancel').addEventListener('click', () => $('pwDialog').close());
+  $('pwClose').addEventListener('click', () => $('pwDialog').close());
+  $('pwForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    $('pwErr').textContent = '';
+    if ($('pwNew').value !== $('pwConfirm').value) { $('pwErr').textContent = 'The new passwords do not match.'; return; }
+    $('pwSave').disabled = true;
+    try {
+      await call('../auth/password', {
+        method: 'POST',
+        body: { currentPassword: $('pwCurrent').value, newPassword: $('pwNew').value, confirmPassword: $('pwConfirm').value },
+      });
+      $('pwForm').reset();
+      $('pwForm').hidden = true; $('pwDone').hidden = false;
+      $('pwClose').focus();
+    } catch (err) {
+      $('pwErr').textContent = err.message;
+    } finally {
+      $('pwSave').disabled = false;
+    }
   });
 
   // ---------- Data ----------
@@ -645,6 +689,7 @@
     const me = (() => { try { return JSON.parse(store.get(ME_KEY) || 'null'); } catch (_) { return null; } })();
     const name = me?.name || 'Admin';
     $('meName').textContent = name; $('meEmail').textContent = me?.email || '';
+    $('sideMenuName').textContent = name; $('sideMenuEmail').textContent = me?.email || '';
     $('topName').textContent = name.split(' ')[0]; $('sideName').textContent = name;
     $('topAvatar').textContent = initial(name); $('sideAvatar').textContent = initial(name);
     $('today').textContent = new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' });

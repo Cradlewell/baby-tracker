@@ -27,7 +27,8 @@ export function createApp() {
   app.get('/health', (_req, res) => res.json({ ok: true }));
   app.use(publicRouter);
   app.use('/admin/api', adminRouter);
-  app.use('/admin', adminPages);
+  // The page loads its files by relative path ("app.js"), which only works under /admin/.
+  app.use('/admin', (req, res, next) => (req.originalUrl.split('?')[0] === '/admin' ? res.redirect(301, '/admin/') : next()), adminPages);
   app.use('/auth', authRouter);
   app.use('/client', clientRouter);
   app.use('/data', dataRouter);
