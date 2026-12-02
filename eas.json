@@ -15,7 +15,7 @@
     },
     "production": {
       "env": {
-        "EXPO_PUBLIC_API_URL": "https://www.cradlewell.com/babytracker"
+        "EXPO_PUBLIC_API_URL": "https://baby-tracker.cradlewell.com"
       },
       "android": {
         "buildType": "app-bundle"
