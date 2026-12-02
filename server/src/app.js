@@ -25,6 +25,8 @@ export function createApp() {
   });
 
   app.get('/health', (_req, res) => res.json({ ok: true }));
+  // The bare domain has no page of its own: open the admin dashboard.
+  app.get('/', (_req, res) => res.redirect('/admin/'));
   app.use(publicRouter);
   app.use('/admin/api', adminRouter);
   // The page loads its files by relative path ("app.js"), which only works under /admin/.
