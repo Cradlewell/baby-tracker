@@ -77,8 +77,8 @@ export default function RegisterScreen({ navigation, route }) {
         return;
       }
       navigation.navigate('VerifyOtp', {
-        purpose: 'registration', email: res.email, phoneMasked: res.phoneMasked, expiresInSeconds: res.expiresInSeconds,
-        approvalPending: !!res.approvalPending,
+        purpose: 'registration', email: res.email, sentTo: res.sentTo, emailMasked: res.emailMasked,
+        phoneMasked: res.phoneMasked, expiresInSeconds: res.expiresInSeconds, approvalPending: !!res.approvalPending,
       });
     } catch (err) {
       const field = SERVER_FIELD[err.code];

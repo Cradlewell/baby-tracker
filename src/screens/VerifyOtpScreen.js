@@ -16,7 +16,7 @@ const RESEND_AFTER = 30;
 const isClientEmail = (purpose, sentTo) => purpose === 'client' && sentTo === 'email';
 
 // One screen for every code:
-//   purpose 'registration' — the user's own phone, activates the account
+//   purpose 'registration' — the user's own email (or phone), activates the account
 //   purpose 'google'       — a Google sign-up whose phone already has a family's records
 //   purpose 'client'       — the client's phone, opens that client's records
 export default function VerifyOtpScreen({ navigation, route }) {
@@ -25,6 +25,7 @@ export default function VerifyOtpScreen({ navigation, route }) {
   const [masked, setMasked] = useState(route.params.sentTo === 'email' ? route.params.emailMasked : route.params.phoneMasked);
   const byEmail = isClientEmail(purpose, sentTo);
   const isClient = purpose === 'client';
+  const ownEmail = purpose === 'registration' && sentTo === 'email';
 
   const [code, setCode] = useState('');
   const [error, setError] = useState(null);
@@ -60,16 +61,18 @@ export default function VerifyOtpScreen({ navigation, route }) {
       } else if (purpose === 'google') {
         goAfterLogin(navigation, await verifyGoogleSignupOtp(signupToken, value));
       } else {
-        await verifyRegistrationOtp(email, value);
+        const res = await verifyRegistrationOtp(email, value);
+        // An email code opens the app at once.
+        if (res.status) { goAfterLogin(navigation, res.status); return; }
         navigation.reset({
           index: 0,
           routes: [{
             name: 'Login',
             params: {
               email,
-              notice: route.params?.approvalPending
+              notice: route.params?.approvalPending || res.approvalPending
                 ? { kind: 'pending', message: APPROVAL_NOTICE }
-                : { kind: 'success', message: 'Your phone number is verified and your account is active. Please log in.' },
+                : { kind: 'success', message: 'Your account is verified and active. Please log in.' },
             },
           }],
         });
@@ -94,7 +97,7 @@ export default function VerifyOtpScreen({ navigation, route }) {
       setExpiresAt(Date.now() + (res.expiresInSeconds || 300) * 1000);
       setResendAt(Date.now() + RESEND_AFTER * 1000);
       const to = res.sentTo === 'email' ? res.emailMasked : res.phoneMasked;
-      if (isClient) { setSentTo(res.sentTo); setMasked(to); }
+      setSentTo(res.sentTo); setMasked(to);
       setInfo(`A new code was sent to ${to}.`);
     } catch (err) {
       setError(err.message);
@@ -104,13 +107,15 @@ export default function VerifyOtpScreen({ navigation, route }) {
   return (
     <AuthScreen onBack={() => navigation.goBack()}>
       <AuthHeader
-        icon={isClient ? 'shield-checkmark' : 'chatbubble-ellipses'}
-        title={isClient ? "Enter the client's code" : 'Verify your phone'}
+        icon={isClient ? 'shield-checkmark' : ownEmail ? 'mail' : 'chatbubble-ellipses'}
+        title={isClient ? "Enter the client's code" : ownEmail ? 'Confirm your email' : 'Verify your phone'}
         subtitle={byEmail
           ? `We emailed a 6-digit code to the parent at ${masked}. Ask them to share it with you.`
           : isClient
             ? `We sent a 6-digit code to the client's phone ${masked}. Ask them to share it with you.`
-            : `We sent a 6-digit code to ${masked}.`}
+            : ownEmail
+              ? `We emailed a 6-digit code to ${masked}. Enter it to finish creating your account. Check your spam folder if you don't see it.`
+              : `We sent a 6-digit code to ${masked}.`}
       />
       <Banner message={error} />
       <Banner kind="info" message={info} />
@@ -125,7 +130,7 @@ export default function VerifyOtpScreen({ navigation, route }) {
       </Text>
       <View style={{ height: 8 }} />
       <PrimaryButton
-        label={isClient ? 'Verify & open records' : 'Verify phone'}
+        label={isClient ? 'Verify & open records' : ownEmail ? 'Confirm & continue' : 'Verify phone'}
         onPress={() => verify()}
         loading={busy}
         disabled={code.length !== 6 || expired}

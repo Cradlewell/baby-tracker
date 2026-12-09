@@ -275,7 +275,7 @@
   };
   const ACTION_LABEL = {
     nurse_approved: 'Approved nurse', nurse_rejected: 'Rejected nurse', family_contacted: 'Marked contacted',
-    family_contact_undone: 'Undid contacted',
+    family_contact_undone: 'Undid contacted', family_deleted: 'Deleted family',
   };
 
   // Nurses who signed up in the app and wait for approval. Hidden when nobody is waiting.
@@ -416,6 +416,7 @@
       $('attList').innerHTML = attentionList(attentionItems(data.families), e.target.value.trim().toLowerCase());
       wireAttention($('attList'));
     });
+    $('page').querySelectorAll('[data-delfam]').forEach((b) => b.addEventListener('click', () => deleteFamily(b)));
     $('page').querySelectorAll('[data-approve]').forEach((b) => b.addEventListener('click', () => decide(b.dataset.approve, 'approve', b)));
     $('page').querySelectorAll('[data-reject]').forEach((b) => b.addEventListener('click', () => {
       if (confirm(`Reject ${b.dataset.name}? They won't be able to log in, and they'll get an email saying so.`)) decide(b.dataset.reject, 'reject', b);
@@ -502,7 +503,10 @@
           : '<p class="empty">This family has not added a baby yet.</p>'}
         <div id="famBaby"></div>
       </div>
-      <div id="famReport"></div>`;
+      <div id="famReport"></div>
+      <div class="card danger"><div class="cardhead"><div><h2>Delete family</h2>
+        <p class="sub">Permanently deletes this family, every baby and all their records${f.email ? ', and the parent’s account' : ''}. Nurses lose access. This can't be undone.</p></div>
+        <button class="btn sm bad" type="button" data-delfam="${f.id}" data-name="${esc(f.name)}">Delete permanently</button></div></div>`;
   }
 
   // Up to 30 days: "12 days". Older: calendar months and the days left, e.g. "1 month 20 days".
@@ -638,6 +642,22 @@
       else await call(`/families/${b.dataset.contacted}/contacted`, { method: 'POST' });
     } catch (err) { alert(err.message); }
     await load();
+  }
+
+  async function deleteFamily(b) {
+    const typed = prompt(`Delete ${b.dataset.name} permanently?
+
+The family, every baby and all their records, and the parent's account are deleted for good. Nurses lose access. This can't be undone.
+
+Type DELETE to confirm.`);
+    if (typed === null) return;
+    if (typed.trim() !== 'DELETE') { alert('Not deleted: you have to type DELETE.'); return; }
+    b.disabled = true;
+    try {
+      await call(`/families/${b.dataset.delfam}/delete`, { method: 'POST', body: { confirm: 'DELETE' } });
+      page = fam.from === 'family' ? 'clients' : fam.from;
+      await load();
+    } catch (err) { alert(err.message); b.disabled = false; }
   }
 
   // ---------- Loading ----------

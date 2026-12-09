@@ -77,9 +77,15 @@ export async function startSession() {
 
 // ---- Registration -----------------------------------------------------------
 
-export const register = (form) => api.post('/auth/register', form, { auth: false });
+// emailCode: the server emails a 6-digit code; the account opens once it is entered.
+export const register = (form) => api.post('/auth/register', { ...form, emailCode: true }, { auth: false });
 export const resendRegistrationOtp = (email) => api.post('/auth/register/resend', { email }, { auth: false });
-export const verifyRegistrationOtp = (email, otp) => api.post('/auth/register/verify', { email, otp }, { auth: false });
+// Confirms the sign-up code. An email code signs straight in: resolves { status }. A nurse still
+// waiting for approval gets { approvalPending: true }; an SMS code gets { verified: true }.
+export async function verifyRegistrationOtp(email, otp) {
+  const res = await api.post('/auth/register/verify', { email, otp }, { auth: false });
+  return res.token ? { status: await finishLogin(res) } : res;
+}
 
 // ---- Login ------------------------------------------------------------------
 
@@ -104,10 +110,16 @@ export async function lastLogin() {
   }
 }
 
-// Forgot password: emails a 6-digit code, then sets the new password with it.
+// Forgot password: emails a 6-digit code, then sets the new password with it and signs in:
+// resolves { status }, or {} when this account can't open the app (a nurse awaiting approval).
 export const forgotPassword = (email) => api.post('/auth/password/forgot', { email }, { auth: false });
-export const resetPassword = (email, otp, newPassword, confirmPassword) =>
-  api.post('/auth/password/reset', { email, otp, newPassword, confirmPassword }, { auth: false });
+export async function resetPassword(email, otp, newPassword, confirmPassword) {
+  const res = await api.post('/auth/password/reset', { email, otp, newPassword, confirmPassword, login: true }, { auth: false });
+  if (!res.token) return {};
+  const status = await finishLogin(res);
+  await AsyncStorage.setItem(LAST_LOGIN_KEY, JSON.stringify({ email: email.trim().toLowerCase(), role: res.user.role })).catch(() => {});
+  return { status };
+}
 
 // Deletes this account on the server (password needed unless it signs in with Google), then
 // everything this phone kept for it.

@@ -2,10 +2,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express, { Router } from 'express';
 import bcrypt from 'bcryptjs';
-import { authDb, clientsDb } from '../db.js';
+import { authDb, clientsDb, withTransaction } from '../db.js';
 import { config } from '../config.js';
 import { createSession, revokeSession, requireAuth, indiaDate } from '../sessions.js';
-import { unauthorized, forbidden, notFound } from '../errors.js';
+import { unauthorized, forbidden, notFound, badRequest } from '../errors.js';
 import { sendEmail } from '../email.js';
 import { escapeHtml } from '../html.js';
 import { removeExpiredRequests } from '../approval.js';
@@ -255,6 +255,29 @@ adminRouter.post('/families/:id/contacted', async (req, res) => {
   await logAction(req, 'family_contacted', await familyLabel(clientId));
   res.status(201).json({ id: r.insertId });
 });
+// Delete a family permanently: the family, its babies and every record (and the nurses' access and
+// contact marks with them), plus the parent's own account when they signed up. Can't be undone.
+adminRouter.post('/families/:id/delete', async (req, res) => {
+  if (req.body?.confirm !== 'DELETE') throw badRequest('confirm_required', 'Type DELETE to confirm.');
+  const clientId = Number(req.params.id);
+  const label = await familyLabel(clientId);
+  const gone = await withTransaction(clientsDb, async (conn) => {
+    const [[family]] = await conn.query('SELECT id, user_id FROM clients WHERE id = ? FOR UPDATE', [clientId]);
+    if (!family) return null;
+    const [[parent]] = family.user_id
+      ? await conn.query("SELECT id, full_name, email FROM users WHERE id = ? AND role = 'client'", [family.user_id])
+      : [[null]];
+    // Babies, records, nurses' access and contact marks go with the family (ON DELETE CASCADE).
+    await conn.query('DELETE FROM clients WHERE id = ?', [clientId]);
+    // The parent's sessions and codes go with the account (ON DELETE CASCADE).
+    if (parent) await conn.query('DELETE FROM users WHERE id = ?', [parent.id]);
+    return { parent: parent || null };
+  });
+  if (!gone) throw notFound('client_not_found', 'This family no longer exists. Refresh the page.');
+  await logAction(req, 'family_deleted', gone.parent ? `${label}, parent account ${who(gone.parent)}` : label);
+  res.json({ deleted: true });
+});
+
 adminRouter.delete('/families/:id/contacted/:contactId', async (req, res) => {
   const [r] = await clientsDb.query('DELETE FROM family_contacts WHERE id = ? AND client_id = ?', [Number(req.params.contactId), Number(req.params.id)]);
   if (!r.affectedRows) throw notFound('contact_not_found', 'This mark was already removed. Refresh the page.');

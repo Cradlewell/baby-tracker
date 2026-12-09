@@ -25,6 +25,18 @@ const MESSAGES = {
 
 // Codes sent by email.
 const EMAILS = {
+  registration: (code) => ({
+    subject: `${code} is your Cradlewell Baby Tracker sign-up code`,
+    text: `Welcome to Cradlewell Baby Tracker.\n\nYour code is ${code}. Enter it in the app to confirm your email and finish creating your account. It expires in 5 minutes.\n\nIf you did not sign up, you can ignore this email: no account is created without the code.\n\nCradlewell Baby Tracker · care@cradlewell.com`,
+    html: `<div style="font-family:Arial,Helvetica,sans-serif;max-width:480px;margin:0 auto;color:#1B1F2E">
+  <h2 style="color:#5B4BB7;margin:0 0 12px">Confirm your email</h2>
+  <p>Enter this code in the Cradlewell Baby Tracker app to finish creating your account:</p>
+  <p style="font-size:32px;font-weight:bold;letter-spacing:8px;margin:16px 0;color:#1B1F2E">${code}</p>
+  <p>It expires in 5 minutes.</p>
+  <p style="color:#5A6690;font-size:13px">If you did not sign up, you can ignore this email: no account is created without the code.</p>
+  <p style="color:#5A6690;font-size:13px">Cradlewell Baby Tracker · care@cradlewell.com</p>
+</div>`,
+  }),
   client_access: (code) => ({
     subject: `${code} is your Cradlewell access code`,
     text: `Your nurse asked to open your baby's records in the Cradlewell app.

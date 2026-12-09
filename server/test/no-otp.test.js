@@ -15,6 +15,7 @@ import assert from 'node:assert/strict';
 const { createApp } = await import('../src/app.js');
 const { authDb, clientsDb, closePools } = await import('../src/db.js');
 const { memoryOutbox } = await import('../src/sms.js');
+const { memoryMailbox } = await import('../src/email.js');
 
 let server;
 let base;
@@ -212,17 +213,77 @@ test("with codes off, nobody can take a nurse-registered family by signing up wi
   assert.equal(row.user_id, null, 'family not handed over');
 });
 
-test('an account left unverified while codes were on is activated at login', async () => {
+const lastCode = (to) => /(\d{6})/.exec([...memoryMailbox].reverse().find((m) => m.to === to).text)[1];
+
+test('an unfinished sign-up opens only with the code emailed to it, never with the password alone', async () => {
   const password = 'Passw0rd!';
   await authDb.query(
-    `INSERT INTO users (full_name, phone, email, password_hash, verification_status)
-     VALUES ('Dave Test', ?, ?, ?, 'pending')`,
+    `INSERT INTO users (full_name, phone, email, password_hash, verification_status, role)
+     VALUES ('Dave Test', ?, ?, ?, 'pending', 'client')`,
     [phone(5), otherEmail, (await import('bcryptjs')).default.hashSync(password, 4)]
   );
-  const login = await call('POST', '/auth/login', { body: { email: otherEmail, password } });
-  assert.equal(login.status, 200);
-  const [[u]] = await authDb.query('SELECT verification_status FROM users WHERE email = ?', [otherEmail]);
-  assert.equal(u.verification_status, 'verified');
+  const login = await call('POST', '/auth/login', { body: { email: otherEmail, password, role: 'client' } });
+  assert.equal(login.status, 403);
+  assert.equal(login.body.error.code, 'account_not_verified');
+  // The app then asks for a code, which goes to the email (SMS codes are off).
+  const resend = await call('POST', '/auth/register/resend', { body: { email: otherEmail } });
+  assert.equal(resend.status, 200, JSON.stringify(resend.body));
+  assert.equal(resend.body.sentTo, 'email');
+  const ok = await call('POST', '/auth/register/verify', { body: { email: otherEmail, otp: lastCode(otherEmail) } });
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  assert.ok(ok.body.token, 'signed in at once');
+  assert.equal((await call('POST', '/auth/login', { body: { email: otherEmail, password, role: 'client' } })).status, 200);
+});
+
+test('new app: sign-up is confirmed with a code emailed to the person, then opens the app', async () => {
+  const password = 'Passw0rd!';
+  const mail = `frank+nootp${uniq}@example.com`; extraEmails.push(mail);
+  const reg = await call('POST', '/auth/register', {
+    body: { fullName: 'Frank Test', phone: phone(6), email: mail, password, confirmPassword: password, role: 'client', emailCode: true },
+  });
+  assert.equal(reg.status, 201, JSON.stringify(reg.body));
+  assert.equal(reg.body.otpRequired, true);
+  assert.equal(reg.body.sentTo, 'email');
+  assert.match(reg.body.emailMasked, /^fr\*+@example\.com$/);
+  assert.match([...memoryMailbox].reverse().find((m) => m.to === mail).subject, /sign-up code/);
+  // Not usable before the code.
+  const early = await call('POST', '/auth/login', { body: { email: mail, password, role: 'client' } });
+  assert.equal(early.body.error.code, 'account_not_verified');
+  const code = lastCode(mail);
+  const wrong = await call('POST', '/auth/register/verify', { body: { email: mail, otp: code === '000000' ? '111111' : '000000' } });
+  assert.equal(wrong.body.error.code, 'otp_incorrect');
+  const ok = await call('POST', '/auth/register/verify', { body: { email: mail, otp: code } });
+  assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  assert.ok(ok.body.token);
+  assert.equal(ok.body.user.role, 'client');
+  assert.ok(ok.body.client, "the parent's own family is open");
+  assert.equal((await call('GET', '/data/babies', { token: ok.body.token })).status, 200);
+  // The same code can't be used twice.
+  assert.equal((await call('POST', '/auth/register/verify', { body: { email: mail, otp: code } })).body.error.code, 'already_verified');
+});
+
+test('forgot password: new app opens straight in; the Play Store app (no login flag) goes back to Login', async () => {
+  const password = 'Passw0rd!';
+  const mail = `gina+nootp${uniq}@example.com`; extraEmails.push(mail);
+  assert.equal((await call('POST', '/auth/register', {
+    body: { fullName: 'Gina Test', phone: phone(7), email: mail, password, confirmPassword: password, role: 'client' },
+  })).status, 201);
+  // Old app: code + new password -> { reset: true }, no session.
+  assert.equal((await call('POST', '/auth/password/forgot', { body: { email: mail } })).status, 200);
+  const old = await call('POST', '/auth/password/reset', {
+    body: { email: mail, otp: lastCode(mail), newPassword: 'NewPass123', confirmPassword: 'NewPass123' },
+  });
+  assert.deepEqual(old.body, { reset: true });
+  // New app: login: true -> signed in with the new password set.
+  await authDb.query("UPDATE otp_codes SET created_at = created_at - interval '1 hour' WHERE phone = ?", [mail]); // skip the resend wait
+  assert.equal((await call('POST', '/auth/password/forgot', { body: { email: mail } })).status, 200);
+  const now = await call('POST', '/auth/password/reset', {
+    body: { email: mail, otp: lastCode(mail), newPassword: 'Newer1234', confirmPassword: 'Newer1234', login: true },
+  });
+  assert.equal(now.status, 200, JSON.stringify(now.body));
+  assert.ok(now.body.token);
+  assert.equal((await call('GET', '/auth/me', { token: now.body.token })).status, 200);
+  assert.equal((await call('POST', '/auth/login', { body: { email: mail, password: 'Newer1234', role: 'client' } })).status, 200);
 });
 
 test('a password longer than bcrypt reads (72 bytes) is refused, not silently cut', async () => {

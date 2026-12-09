@@ -4,6 +4,7 @@ import { View, Text, StyleSheet } from 'react-native';
 
 import { AuthScreen, AuthHeader, Field, PrimaryButton, TextLink, Banner, OtpInput } from '../components/AuthUI';
 import { forgotPassword, resetPassword } from '../lib/session';
+import { goAfterLogin } from '../components/ContinueWithGoogle';
 import { COLORS } from '../constants/colors';
 import { FONT_SIZE, FONT_WEIGHT } from '../constants/theme';
 
@@ -11,8 +12,7 @@ const RESEND_AFTER = 30;
 
 /**
  * Forgot password: step 1 emails a 6-digit code to the account's email; step 2 takes the code
- * and a new password. Every phone signed in to the account is signed out, so the person logs in
- * again with the new password.
+ * and a new password and opens the app. Every other phone signed in to the account is signed out.
  */
 export default function ForgotPasswordScreen({ navigation, route }) {
   const [step, setStep] = useState('email');
@@ -69,7 +69,9 @@ export default function ForgotPasswordScreen({ navigation, route }) {
     if (Object.keys(e).length || busy) return;
     setBusy(true);
     try {
-      await resetPassword(email.trim(), code, password, confirm);
+      const { status } = await resetPassword(email.trim(), code, password, confirm);
+      if (status) { goAfterLogin(navigation, status); return; }
+      // An account that can't open the app yet (a nurse awaiting approval) goes back to Login.
       navigation.reset({
         index: 0,
         routes: [{

@@ -54,7 +54,8 @@ export default function LoginScreen({ navigation, route }) {
         try {
           const res = await resendRegistrationOtp(email.trim());
           navigation.navigate('VerifyOtp', {
-            purpose: 'registration', email: res.email, phoneMasked: res.phoneMasked, expiresInSeconds: res.expiresInSeconds,
+            purpose: 'registration', email: res.email, sentTo: res.sentTo, emailMasked: res.emailMasked,
+            phoneMasked: res.phoneMasked, expiresInSeconds: res.expiresInSeconds,
           });
         } catch (resendErr) {
           setError(resendErr.message);

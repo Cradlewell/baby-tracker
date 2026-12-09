@@ -9,7 +9,7 @@ import {
 } from '../sessions.js';
 import { ApiError, badRequest, conflict, notFound, unauthorized, forbidden } from '../errors.js';
 import {
-  requireEmail, requireName, requirePhone, requireNewPassword, requireOtp, maskPhone, requireRole, publicClient,
+  requireEmail, requireName, requirePhone, requireNewPassword, requireOtp, maskPhone, maskEmail, requireRole, publicClient,
 } from '../validation.js';
 import { limiter } from '../rateLimit.js';
 import crypto from 'node:crypto';
@@ -96,6 +96,21 @@ async function insertUser({ name, phoneE164, emailLc, passwordHash, role, google
   });
 }
 
+// An unfinished sign-up is confirmed with a code sent to its email: always while SMS codes are
+// off (as in production), and for a sign-up that asked for the email code (see /register), whose
+// codes are stored with the email as their destination.
+async function confirmsByEmail(user) {
+  if (!config.otpEnabled) return true;
+  const [rows] = await authDb.query(
+    "SELECT 1 FROM otp_codes WHERE user_id = ? AND purpose = 'registration' AND phone LIKE '%@%' LIMIT 1", [user.id]
+  );
+  return rows.length > 0;
+}
+
+// A parent, or a nurse the admin approved, may be signed in; anyone else (an admin, a nurse still
+// waiting for approval or rejected) is not.
+const canOpenApp = (u) => u.role === 'client' || (u.role === 'nurse' && u.approval_status === 'approved');
+
 // Signs the user in: a parent goes straight to their own records, a nurse picks a client next.
 async function sendSession(res, user, status = 200) {
   if (user.role === 'client') {
@@ -121,11 +136,22 @@ authRouter.post('/register', limiter('otp-send', 5), async (req, res) => {
   if (role === 'client' && !config.otpEnabled && await unclaimedFamily(phoneE164)) {
     throw forbidden('family_needs_check', FAMILY_NEEDS_CHECK);
   }
+  // Newer apps send emailCode: the account opens only after the code emailed to it is entered.
+  // shortcut: the Play Store app version 4 does not send it and signs up without the email code,
+  // so it keeps working; once no one uses version 4, require the code for every sign-up.
+  const byEmail = req.body?.emailCode === true;
   const passwordHash = await bcrypt.hash(password, config.bcryptRounds);
   await removeExpiredRequests();
-  const userId = await createUser({ name, phoneE164, emailLc, passwordHash, role });
+  const userId = await createUser({ name, phoneE164, emailLc, passwordHash, role, verifiedNow: !config.otpEnabled && !byEmail });
 
   const approvalPending = needsApproval(role);
+  if (byEmail) {
+    const { expiresInSeconds } = await signupRace(() => issueOtp({ purpose: 'registration', userId, email: emailLc }));
+    const emailMasked = maskEmail(emailLc);
+    return res.status(201).json({
+      email: emailLc, otpRequired: true, sentTo: 'email', emailMasked, phoneMasked: emailMasked, expiresInSeconds, approvalPending,
+    });
+  }
   if (!config.otpEnabled) {
     return res.status(201).json({ email: emailLc, otpRequired: false, approvalPending });
   }
@@ -139,19 +165,26 @@ function requireOtpEnabled(_req, _res, next) {
   next();
 }
 
-authRouter.post('/register/resend', requireOtpEnabled, limiter('otp-send', 5), async (req, res) => {
+authRouter.post('/register/resend', limiter('otp-send', 5), async (req, res) => {
   const email = requireEmail(req.body?.email);
   const user = await findUserByEmail(email);
   if (!user) throw notFound('not_registered', 'No sign-up found for this email. Please register again.');
   if (user.verification_status === 'verified') {
     throw conflict('already_verified', 'This account is already verified. Please log in.');
   }
+  if (await confirmsByEmail(user)) {
+    const { expiresInSeconds } = await issueOtp({ purpose: 'registration', userId: user.id, email: user.email });
+    const emailMasked = maskEmail(user.email);
+    return res.json({ email, sentTo: 'email', emailMasked, phoneMasked: emailMasked, expiresInSeconds });
+  }
   const { expiresInSeconds } = await issueOtp({ purpose: 'registration', userId: user.id, phone: user.phone });
   res.json({ email, phoneMasked: maskPhone(user.phone), expiresInSeconds });
 });
 
-// Verifying the OTP activates the account. The app then sends the user to the login screen.
-authRouter.post('/register/verify', requireOtpEnabled, limiter('otp-verify', 20), async (req, res) => {
+// Verifying the code activates the account. A phone code (SMS): the app then sends the user to
+// the login screen. An email code: the user is signed in at once (a nurse still waiting for the
+// admin's approval is told so instead).
+authRouter.post('/register/verify', limiter('otp-verify', 20), async (req, res) => {
   const email = requireEmail(req.body?.email);
   const code = requireOtp(req.body?.otp);
   const user = await findUserByEmail(email);
@@ -159,13 +192,19 @@ authRouter.post('/register/verify', requireOtpEnabled, limiter('otp-verify', 20)
   if (user.verification_status === 'verified') {
     throw conflict('already_verified', 'This account is already verified. Please log in.');
   }
-  await verifyOtp({ purpose: 'registration', userId: user.id, phone: user.phone, code });
+  const byEmail = await confirmsByEmail(user);
+  await verifyOtp({ purpose: 'registration', userId: user.id, ...(byEmail ? { email: user.email } : { phone: user.phone }), code });
   await authDb.query(
     "UPDATE users SET verification_status = 'verified', verified_at = now() WHERE id = ?",
     [user.id]
   );
-  if (user.role === 'client') await linkFamilyByProvenPhone(user.id, user.phone);
-  res.json({ verified: true });
+  // Only an SMS code proves the phone number (and so a family a nurse registered on it).
+  if (!byEmail) {
+    if (user.role === 'client') await linkFamilyByProvenPhone(user.id, user.phone);
+    return res.json({ verified: true });
+  }
+  if (!canOpenApp(user)) return res.json({ verified: true, approvalPending: user.approval_status === 'pending' });
+  return sendSession(res, { ...user, verification_status: 'verified' });
 });
 
 // 2. Login with email and password.
@@ -197,15 +236,11 @@ authRouter.post('/login', limiter('login', 10, 15, LOGIN_LIMIT_MESSAGE, { failur
       `This is a ${ROLE_NAME[user.role]} account. Choose "${ROLE_NAME[user.role]}" above to log in.`);
   }
 
+  // An unfinished sign-up never opens with the password alone: the app asks for the code first.
   if (user.verification_status !== 'verified') {
-    if (config.otpEnabled) {
-      throw forbidden('account_not_verified', 'Your phone number is not verified yet. Verify it to finish creating your account.');
-    }
-    // Signed up while codes were on but never entered one: with codes off, activate on login.
-    await authDb.query(
-      "UPDATE users SET verification_status = 'verified', verified_at = now() WHERE id = ?",
-      [user.id]
-    );
+    throw forbidden('account_not_verified', await confirmsByEmail(user)
+      ? 'Your email is not confirmed yet. Enter the code we email you to finish creating your account.'
+      : 'Your phone number is not verified yet. Verify it to finish creating your account.');
   }
   requireApproved(user);
 
@@ -361,12 +396,18 @@ authRouter.post('/password/reset', limiter('otp-verify', 20), async (req, res) =
   if (!user) throw badRequest('otp_not_found', 'This code is no longer valid. Request a new code.');
   await verifyOtp({ purpose: 'password_reset', userId: user.id, email: user.email, code });
 
+  // The emailed code proves the mailbox, so an unfinished email sign-up is finished too.
+  const confirmEmail = user.verification_status !== 'verified' && await confirmsByEmail(user);
   const newHash = await bcrypt.hash(newPassword, config.bcryptRounds);
   await withTransaction(authDb, async (conn) => {
     await conn.query('UPDATE users SET password_hash = ? WHERE id = ?', [newHash, user.id]);
+    if (confirmEmail) await conn.query("UPDATE users SET verification_status = 'verified', verified_at = now() WHERE id = ?", [user.id]);
     await conn.query('UPDATE sessions SET revoked_at = now() WHERE user_id = ? AND revoked_at IS NULL', [user.id]);
   });
-  res.json({ reset: true });
+  // Newer apps send login: true and open the app straight away. Older ones go back to Login.
+  const verified = confirmEmail || user.verification_status === 'verified';
+  if (req.body?.login !== true || !verified || !canOpenApp(user)) return res.json({ reset: true });
+  return sendSession(res, { ...user, verification_status: 'verified' });
 });
 
 // Delete account (Google Play requires it in the app). Needs the password, or, for an account
