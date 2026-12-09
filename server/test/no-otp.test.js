@@ -23,6 +23,7 @@ const uniq = String(Math.floor(Math.random() * 1e9)).padStart(9, '0');
 const email = `carol+nootp${uniq}@example.com`;
 const otherEmail = `dave+nootp${uniq}@example.com`;
 const phone = (n) => `+9197${uniq.slice(0, 7)}${n}`;
+const phoneB = (n) => `+9196${uniq.slice(0, 7)}${n}`; // a second set, for the email-code tests
 const clientIds = [];
 const extraEmails = [];
 
@@ -44,7 +45,7 @@ before(async () => {
 after(async () => {
   if (clientIds.length) await clientsDb.query('DELETE FROM clients WHERE id IN (?)', [clientIds]);
   // Every family on this run's phone numbers, including ones a parent's sign-up created.
-  await clientsDb.query('DELETE FROM clients WHERE phone LIKE ?', [`+9197${uniq.slice(0, 7)}%`]);
+  await clientsDb.query('DELETE FROM clients WHERE phone LIKE ? OR phone LIKE ?', [`+9197${uniq.slice(0, 7)}%`, `+9196${uniq.slice(0, 7)}%`]);
   await authDb.query('DELETE FROM users WHERE email IN (?)', [[email, otherEmail, `erin+nootp${uniq}@example.com`, ...extraEmails]]);
   server.close();
   await closePools();
@@ -95,7 +96,8 @@ test('register -> login -> client phone -> records, with no codes', async () => 
 
   // The code endpoints are switched off.
   assert.equal((await call('POST', '/client/verify-otp', { token, body: { phone: phone(3), otp: '123456' } })).status, 410);
-  assert.equal((await call('POST', '/auth/register/resend', { body: { email } })).status, 410);
+  // An account that is already active has no code to resend.
+  assert.equal((await call('POST', '/auth/register/resend', { body: { email } })).body.error.code, 'already_verified');
 
   assert.equal((await call('POST', '/auth/logout', { token })).status, 200);
   assert.equal((await call('GET', '/auth/me', { token })).status, 401);
@@ -213,14 +215,14 @@ test("with codes off, nobody can take a nurse-registered family by signing up wi
   assert.equal(row.user_id, null, 'family not handed over');
 });
 
-const lastCode = (to) => /(\d{6})/.exec([...memoryMailbox].reverse().find((m) => m.to === to).text)[1];
+const lastCode = (to) => /\b(\d{6})\b/.exec([...memoryMailbox].reverse().find((m) => m.to === to).text)[1];
 
 test('an unfinished sign-up opens only with the code emailed to it, never with the password alone', async () => {
   const password = 'Passw0rd!';
   await authDb.query(
     `INSERT INTO users (full_name, phone, email, password_hash, verification_status, role)
      VALUES ('Dave Test', ?, ?, ?, 'pending', 'client')`,
-    [phone(5), otherEmail, (await import('bcryptjs')).default.hashSync(password, 4)]
+    [phoneB(5), otherEmail, (await import('bcryptjs')).default.hashSync(password, 4)]
   );
   const login = await call('POST', '/auth/login', { body: { email: otherEmail, password, role: 'client' } });
   assert.equal(login.status, 403);
@@ -239,7 +241,7 @@ test('new app: sign-up is confirmed with a code emailed to the person, then open
   const password = 'Passw0rd!';
   const mail = `frank+nootp${uniq}@example.com`; extraEmails.push(mail);
   const reg = await call('POST', '/auth/register', {
-    body: { fullName: 'Frank Test', phone: phone(6), email: mail, password, confirmPassword: password, role: 'client', emailCode: true },
+    body: { fullName: 'Frank Test', phone: phoneB(6), email: mail, password, confirmPassword: password, role: 'client', emailCode: true },
   });
   assert.equal(reg.status, 201, JSON.stringify(reg.body));
   assert.equal(reg.body.otpRequired, true);
@@ -266,7 +268,7 @@ test('forgot password: new app opens straight in; the Play Store app (no login f
   const password = 'Passw0rd!';
   const mail = `gina+nootp${uniq}@example.com`; extraEmails.push(mail);
   assert.equal((await call('POST', '/auth/register', {
-    body: { fullName: 'Gina Test', phone: phone(7), email: mail, password, confirmPassword: password, role: 'client' },
+    body: { fullName: 'Gina Test', phone: phoneB(7), email: mail, password, confirmPassword: password, role: 'client' },
   })).status, 201);
   // Old app: code + new password -> { reset: true }, no session.
   assert.equal((await call('POST', '/auth/password/forgot', { body: { email: mail } })).status, 200);

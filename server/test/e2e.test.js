@@ -907,6 +907,23 @@ test('admin dashboard: only admin-role accounts log in; families, follow-ups, co
     assert.ok(mineLog.every((x) => x.by === 'Test User' && x.at));
     assert.match(mineLog[0].detail, /^Visit Fam \(CW-C-\d+\)$/);
 
+    // Delete a family permanently: only with DELETE typed, then the family and its babies are gone.
+    const delFam = await createClient('Delete Fam', phone());
+    const delBaby = { id: `del${uniq}`, name: 'Gone' };
+    await clientsDb.query('INSERT INTO babies (id, client_id, name, details) VALUES (?, ?, ?, ?)', [delBaby.id, delFam, delBaby.name, JSON.stringify(delBaby)]);
+    assert.equal((await call('POST', `/admin/api/families/${delFam}/delete`, { token, body: {} })).body.error.code, 'confirm_required');
+    assert.equal((await call('POST', `/admin/api/families/${delFam}/delete`, { token: ntoken, body: { confirm: 'DELETE' } })).status, 403, 'nurses cannot');
+    const del = await call('POST', `/admin/api/families/${delFam}/delete`, { token, body: { confirm: 'DELETE' } });
+    assert.equal(del.status, 200, JSON.stringify(del.body));
+    assert.equal((await clientsDb.query('SELECT 1 FROM clients WHERE id = ?', [delFam]))[0].length, 0);
+    assert.equal((await clientsDb.query('SELECT 1 FROM babies WHERE id = ?', [delBaby.id]))[0].length, 0);
+    assert.equal((await call('POST', `/admin/api/families/${delFam}/delete`, { token, body: { confirm: 'DELETE' } })).status, 404);
+    const delLog = (await call('GET', '/admin/api/log', { token })).body.log.find((x) => x.action === 'family_deleted');
+    // The parent's own account goes too, and the log names it.
+    assert.match(delLog.detail, /^Delete Fam \(CW-C-\d+\), parent account .+\(.+@example\.com\)$/);
+    const parentEmail = /\(([^()]+@example\.com)\)$/.exec(delLog.detail)[1];
+    assert.equal((await authDb.query('SELECT 1 FROM users WHERE email = ?', [parentEmail]))[0].length, 0);
+
   } finally {
   }
 });
