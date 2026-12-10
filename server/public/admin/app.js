@@ -491,7 +491,7 @@
   // ---------- Family page (click a client row): baby details, daily and monthly reports ----------
   // Reports are the app's own (report.js), built in this browser from the baby's synced records.
   const recordsCache = new Map();
-  const fam = { id: null, babyId: null, view: 'day', day: '', month: '', from: 'overview', detail: null };
+  const fam = { id: null, babyId: null, view: 'day', day: '', month: '', from: 'overview', detail: 'breast' };
   const pad = (n) => String(n).padStart(2, '0');
   const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   const monthKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
@@ -523,7 +523,7 @@
     if (!f) return;
     Object.assign(fam, {
       id, babyId: f.babyList.length === 1 ? f.babyList[0].id : null, view: 'day',
-      day: ymd(new Date()), month: monthKey(new Date()), from: page === 'family' ? fam.from : page,
+      day: ymd(new Date()), month: monthKey(new Date()), from: page === 'family' ? fam.from : page, detail: 'breast', // Breastfeeding opens by default
     });
     show('family');
     window.scrollTo(0, 0);
@@ -679,10 +679,10 @@
     const when = month ? monthName(fam.month) : new Date(y, m - 1, d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
     return `<div class="dpanel">
       <div class="cardhead"><h3>${esc(title)} · ${esc(when)}</h3><button class="btn sm ghost" type="button" id="dClose">Close</button></div>
-      ${list.length ? `<iframe class="dframe" id="dFrame" title="${esc(title)} chart"></iframe>
-        <div class="tablewrap"><table><thead><tr>${headCols.map((h) => `<th class="nosort">${esc(h)}</th>`).join('')}</tr></thead>
-        <tbody>${list.map((e) => `<tr>${row(e).map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
-        : `<p class="empty">No ${esc(title.toLowerCase())} recorded ${month ? 'this month' : 'on this day'}.</p>`}
+      ${list.length ? `<iframe class="dframe" id="dFrame" title="${esc(title)} chart"></iframe>` : ''}
+      <div class="tablewrap"><table><thead><tr>${headCols.map((h) => `<th class="nosort">${esc(h)}</th>`).join('')}</tr></thead>
+      <tbody>${list.length ? list.map((e) => `<tr>${row(e).map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')
+        : `<tr><td class="empty" colspan="${headCols.length}">No ${esc(title.toLowerCase())} recorded ${month ? 'this month' : 'on this day'}.</td></tr>`}</tbody></table></div>
     </div>`;
   }
   // The chosen category's charts, cut from the daily report itself so they look exactly like the PDF.
