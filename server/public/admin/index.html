@@ -216,6 +216,26 @@
   .alist li > span:last-child:not(.pill) { color: var(--muted); font-size: 14px; }
   td .wrap { white-space: normal; display: block; min-width: 260px; }
   .fbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+  /* Families page: toolbar on top, full-bleed table below. */
+  .card.famcard { padding: 0; overflow: hidden; }
+  .famcard .fbar { display: block; padding: 16px 18px; margin: 0; }
+  .ftop { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+  .ftop .search { max-width: 340px; margin: 0; }
+  .fsel { display: flex; gap: 8px; }
+  .fsel .select { width: auto; height: 40px; font-size: 13.5px; padding: 0 10px; }
+  .famcard .chip { border-radius: 8px; }
+  .famtable th { background: #FAFAFB; padding: 12px; border-top: 1px solid var(--line); }
+  .famtable td { padding: 13px 12px; }
+  .famtable th:first-child, .famtable td:first-child { padding-left: 18px; }
+  .famtable th:last-child, .famtable td:last-child { padding-right: 18px; }
+  .famtable .go-col { width: 1%; }
+  .famtable .go { width: 16px; height: 16px; color: var(--faint); transform: rotate(-90deg); vertical-align: middle; }
+  .famtable tr.rowlink:hover .go { color: var(--text); }
+  .famcard .foot { padding: 0 18px 16px; }
+  .who { display: flex; align-items: center; gap: 12px; }
+  .initials { width: 34px; height: 34px; border-radius: 50%; background: var(--brand-soft); color: var(--brand-ink); display: grid; place-items: center; font-size: 12.5px; font-weight: 600; flex: none; }
+  .eng.t-high { color: #1E7A45; } .eng.t-active { color: #3E5BC4; } .eng.t-risk { color: #8A5A0B; } .eng.t-idle { color: var(--muted); } .eng.t-new { color: #6B4FC8; }
+  @media (max-width: 640px) { .ftop .search { max-width: none; } .fsel { width: 100%; } .fsel .select { flex: 1; min-width: 0; } }
   .chip.sm { height: 32px; padding: 0 12px; font-size: 13.5px; }
   .chip b { font-size: 12.5px; color: var(--muted); font-weight: 500; margin-left: 2px; font-variant-numeric: tabular-nums; }
   .chip[aria-pressed="true"] { border-color: var(--brand); background: var(--brand-soft); color: var(--brand-ink); }

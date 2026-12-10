@@ -279,27 +279,18 @@
   // ---------- Lists ----------
   const LISTS = {
     clients: {
-      title: 'Registered families', search: 'Search client, baby, phone or nurse…', noun: ['client', 'clients'],
-      rows: () => data.families && data.families.filter((r) => inFilter(r, famFilter)),
+      search: 'Search name, phone or baby…', noun: ['family', 'families'],
+      rows: () => data.families && data.families.filter((r) => inFilter(r, famFilter) && (famCare === 'all' || (famCare === 'nurse') === (r.assignedNurses.length > 0))),
       total: () => data.families?.length,
-      text: (r) => [r.code, r.name, r.email, r.phone, ...r.babyList.map((b) => b.name), ...r.assignedNurses.map((n) => n.name), ...followUp(r).flags.map((x) => x[1])],
-      toolbar: () => famToolbar(),
+      text: (r) => [r.code, r.name, r.email, r.phone, ...r.babyList.map((b) => b.name), ...r.assignedNurses.map((n) => n.name)],
       cols: [
-        ['Client', (r) => r.name, (r) => `<span class="name">${esc(r.name)}</span><span class="code">${esc(r.code)}</span>`],
-        ['Follow-up', (r) => followUp(r).score, (r) => {
-          const { flags, done } = followUp(r);
-          const mark = r.lastContact && contactedRecently(r) ? `<span class="pill p-good">${icon('i-ok')}${contactedText(r.lastContact)}</span>` : '';
-          return flags.length || mark ? `<div class="fu">${pills(flags)}${done || !flags.length ? mark : ''}</div>` : '<span class="dim">—</span>';
-        }],
-        ['Baby name(s)', (r) => r.babyList.map((b) => b.name).join(', '), (r) => (r.babyList.length ? esc(r.babyList.map((b) => b.name).join(', ')) : '<span class="dim">None yet</span>')],
-        ['Phone number', (r) => r.phone, (r) => esc(phone(r.phone))],
-        ['Assigned nurse', (r) => r.assignedNurses.length, (r) => (r.assignedNurses.length ? esc(r.assignedNurses.map((n) => n.name).join(', ')) : '<span class="dim">—</span>')],
-        ['Last tracked', (r) => r.lastTracked || '', (r) => (r.lastTracked ? esc(tracked(r.lastTracked)) : '<span class="dim">Never</span>')],
-        // Engagement and days with entries in the last 7 days, e.g. "Active · 2/7". Sorts by level, then days.
-        ['Engagement', (r) => (ENGAGE.length - ENGAGE.findIndex(([k]) => k === engagement(r))) * 10 + r.days7,
-          (r) => `${level(engagement(r), ENGAGE_LABEL[engagement(r)])} <span class="dim">· ${r.days7}/7</span>`],
+        ['Parent', null, (r) => `<div class="who"><span class="initials" aria-hidden="true">${esc(initials(r.name))}</span><div><span class="name">${esc(r.name)}</span><span class="code">${r.babyList.length === 1 ? '1 baby' : `${r.babyList.length} babies`}</span></div></div>`],
+        ['Baby / Age', null, (r) => (r.babyList.length ? `<span class="name">${esc(r.babyList.map((b) => b.name).join(', '))}</span><span class="code">${r.babyList.length > 1 ? 'Multiple baby profiles' : esc(babyAge(r.babyList[0]))}</span>` : '<span class="dim">No baby yet</span>')],
+        ['Last tracked', null, (r) => (r.lastTracked ? esc(tracked(r.lastTracked)) : '<span class="dim">Never</span>')],
+        ['Engagement', null, (r) => `<span class="eng t-${engagement(r)}"><i class="sw b-${engagement(r)}"></i>${esc(ENGAGE_LABEL[engagement(r)])}</span>`],
+        ['', null, () => `<svg class="icon go" aria-hidden="true"><use href="#i-chev"/></svg>`, 'c go-col'],
       ],
-      sort: [1, 'desc'],
+      sort: [(r) => followUp(r).score, 'desc'],
       open: (id) => openFamily(id),
     },
     log: {
@@ -366,15 +357,30 @@
     await load();
   }
 
-  // Families table: quick filters.
-  const FILTERS = [['all', 'All'], ['risk', 'At risk'], ['idle', 'Inactive'], ['new', 'Not started'], ['follow', 'Needs follow-up']];
-  let famFilter = 'all';
-  const inFilter = (r, k) => k === 'all' || (k === 'follow' ? followUp(r).flags.length > 0 : engagement(r) === k);
-  const famToolbar = () => `<div class="fbar"><div class="chips" role="group" aria-label="Show families">${FILTERS.map(([k, label]) =>
-    `<button class="chip sm" type="button" data-filter="${k}" aria-pressed="${k === famFilter}">${esc(label)}<b>${num((data.families || []).filter((r) => inFilter(r, k)).length)}</b></button>`).join('')}</div></div>`;
+  // Families table: quick filters, care type and order.
+  const FILTERS = [['all', 'All'], ['high', 'Highly active'], ['active', 'Active'], ['quiet', 'At risk / inactive'], ['recent', 'New registrations']];
+  let famFilter = 'all'; let famCare = 'all'; let famOrder = 'default';
+  const inFilter = (r, k) => k === 'all' || (k === 'quiet' ? ['risk', 'idle'].includes(engagement(r))
+    : k === 'recent' ? Date.now() - new Date(r.created).getTime() < 30 * 864e5 : engagement(r) === k);
+  // [label, sort value, direction]. Default puts the families who most need a follow-up first.
+  const ORDERS = {
+    default: ['Default order', (r) => followUp(r).score, 'desc'],
+    name: ['Name A–Z', (r) => r.name.toLowerCase(), 'asc'],
+    recent: ['Tracked most recently', (r) => r.lastTracked || '', 'desc'],
+    quiet: ['Longest without tracking', (r) => r.lastTracked || '0', 'asc'],
+    newest: ['Newest registrations', (r) => r.created || '', 'desc'],
+  };
+  const initials = (name) => String(name || '?').trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('').toUpperCase();
+  const babyAge = (b) => { const d = b.dob && window.CradlewellReport?.parseDob(b.dob); return d ? ageText(d) : 'Birth date not set'; };
+  const famToolbar = () => `<div class="ftop"><input class="search" id="search" type="search" placeholder="${esc(LISTS.clients.search)}" aria-label="Search families">
+      <div class="fsel"><select class="select" id="famCare" aria-label="Care type">${[['all', 'All care types'], ['nurse', 'Nurse care'], ['self', 'Self-tracking']].map(([k, l]) => `<option value="${k}"${k === famCare ? ' selected' : ''}>${l}</option>`).join('')}</select>
+        <select class="select" id="famOrder" aria-label="Order">${Object.entries(ORDERS).map(([k, [l]]) => `<option value="${k}"${k === famOrder ? ' selected' : ''}>${l}</option>`).join('')}</select></div></div>
+    <div class="chips" role="group" aria-label="Show families">${FILTERS.map(([k, label]) =>
+    `<button class="chip sm" type="button" data-filter="${k}" aria-pressed="${k === famFilter}">${esc(label)} · ${num((data.families || []).filter((r) => inFilter(r, k)).length)}</button>`).join('')}</div>`;
   function listCard(key) {
+    if (key === 'clients') return `<div class="card famcard"><div class="fbar">${famToolbar()}</div>
+      <div class="tablewrap"><table id="list" class="famtable"></table></div><div class="foot" id="listFoot"></div></div>`;
     return `<div class="card"><div class="cardhead"><h2>${esc(LISTS[key].title)}</h2></div>
-      ${LISTS[key].toolbar ? LISTS[key].toolbar() : ''}
       <input class="search" id="search" type="search" placeholder="${esc(LISTS[key].search)}" aria-label="Search">
       <div class="tablewrap"><table id="list"></table></div><div class="foot" id="listFoot"></div></div>`;
   }
@@ -384,7 +390,7 @@
     const q = ($('search')?.value || '').trim().toLowerCase();
     const shown = rows.filter((r) => !q || t.text(r).some((v) => String(v || '').toLowerCase().includes(q)));
     t.shown = shown;
-    const [ci, dir] = t.sort; const get = t.cols[ci][1];
+    const [ci, dir] = t.sort; const get = typeof ci === 'function' ? ci : t.cols[ci][1];
     shown.sort((a, b) => {
       const x = get(a); const y = get(b);
       const c = typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y));
@@ -414,6 +420,8 @@
       $('page').querySelectorAll('[data-filter]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
       renderList(key);
     }));
+    if ($('famCare')) $('famCare').addEventListener('change', (e) => { famCare = e.target.value; renderList(key); });
+    if ($('famOrder')) $('famOrder').addEventListener('change', (e) => { famOrder = e.target.value; const [, get, dir] = ORDERS[famOrder]; LISTS.clients.sort = [get, dir]; renderList(key); });
     renderList(key);
   }
 
@@ -436,7 +444,7 @@
     },
     clients() {
       if (!data.families) return loading();
-      return `${head('Families', 'Every registered family: follow-ups, babies and engagement.')}${listCard('clients')}`;
+      return `${head('Families', 'Find a parent, select a baby and review tracking reports.')}${listCard('clients')}`;
     },
     log() {
       if (!data.log) return loading();

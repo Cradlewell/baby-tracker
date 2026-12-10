@@ -123,7 +123,7 @@ adminRouter.get('/families', async (_req, res) => {
       [indiaDate(Date.now() - 6 * DAY)]
     ),
     clientsDb.query(`SELECT client_id, user_id FROM client_access WHERE ${ACTIVE_ACCESS}`),
-    clientsDb.query('SELECT id, client_id, name FROM babies ORDER BY position DESC, created_at'),
+    clientsDb.query("SELECT id, client_id, name, details->>'dob' AS dob FROM babies ORDER BY position DESC, created_at"),
     clientsDb.query(
       `SELECT b.id AS baby_id, b.client_id, b.name AS baby, r.data->>'name' AS name, r.data->>'dueDate' AS due,
               r.data->>'completed' = 'true' AS given
@@ -150,7 +150,7 @@ adminRouter.get('/families', async (_req, res) => {
   const nurses = await nurseNames([...new Set(pairs.map((p) => Number(p.user_id)))]);
   const nursesOf = (cid) => pairs.filter((p) => Number(p.client_id) === cid)
     .map((p) => ({ id: Number(p.user_id), name: nurses.get(Number(p.user_id))?.name || `#${p.user_id}` }));
-  const babiesOf = (cid) => babyRows.filter((b) => Number(b.client_id) === cid).map((b) => ({ id: b.id, name: b.name }));
+  const babiesOf = (cid) => babyRows.filter((b) => Number(b.client_id) === cid).map((b) => ({ id: b.id, name: b.name, dob: b.dob || null }));
   const parentIds = clients.map((c) => c.user_id).filter(Boolean);
   const [parents] = parentIds.length ? await authDb.query('SELECT id, email FROM users WHERE id IN (?)', [parentIds]) : [[]];
   const parentEmail = new Map(parents.map((p) => [Number(p.id), p.email]));
