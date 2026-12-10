@@ -40,9 +40,13 @@ if (!/^[a-z_][a-z0-9_]*$/.test(config.dbSchema)) throw new Error('DB_SCHEMA may 
 // On Vercel every running copy of the server has its own pool, and the Supabase session pooler
 // allows only 15 connections in all: a few copies with 10 each filled it and every request failed
 // ("max clients reached"). So there: 2 per copy, closed after 1 s idle so paused copies hold none.
+// That alone was not enough, so on Vercel the session pooler URL (port 5432) is switched to
+// Supabase's transaction pooler (port 6543), made for serverless: it takes far more clients, and
+// it keeps search_path and runs every query here (all 30 tests pass through it).
 const onVercel = Boolean(process.env.VERCEL);
+const dbUrl = onVercel ? config.databaseUrl.replace(/(\.pooler\.supabase\.com):5432\b/, '$1:6543') : config.databaseUrl;
 const pool = new pg.Pool({
-  connectionString: config.databaseUrl, ssl: dbSsl(), options: `-c search_path=${config.dbSchema}`,
+  connectionString: dbUrl, ssl: dbSsl(), options: `-c search_path=${config.dbSchema}`,
   max: Number(process.env.DB_POOL_MAX || (onVercel ? 2 : 10)),
   idleTimeoutMillis: onVercel ? 1000 : 10000,
 });
