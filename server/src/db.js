@@ -37,8 +37,14 @@ function runner(target) {
 
 if (!/^[a-z_][a-z0-9_]*$/.test(config.dbSchema)) throw new Error('DB_SCHEMA may only contain a-z, 0-9 and _');
 // Every connection starts in the app's schema.
+// On Vercel every running copy of the server has its own pool, and the Supabase session pooler
+// allows only 15 connections in all: a few copies with 10 each filled it and every request failed
+// ("max clients reached"). So there: 2 per copy, closed after 1 s idle so paused copies hold none.
+const onVercel = Boolean(process.env.VERCEL);
 const pool = new pg.Pool({
-  connectionString: config.databaseUrl, ssl: dbSsl(), max: Number(process.env.DB_POOL_MAX || 10), options: `-c search_path=${config.dbSchema}`,
+  connectionString: config.databaseUrl, ssl: dbSsl(), options: `-c search_path=${config.dbSchema}`,
+  max: Number(process.env.DB_POOL_MAX || (onVercel ? 2 : 10)),
+  idleTimeoutMillis: onVercel ? 1000 : 10000,
 });
 
 export const db = runner(pool);
