@@ -491,7 +491,7 @@
   // ---------- Family page (click a client row): baby details, daily and monthly reports ----------
   // Reports are the app's own (report.js), built in this browser from the baby's synced records.
   const recordsCache = new Map();
-  const fam = { id: null, babyId: null, view: 'day', day: '', month: '', from: 'overview' };
+  const fam = { id: null, babyId: null, view: 'day', day: '', month: '', from: 'overview', detail: null };
   const pad = (n) => String(n).padStart(2, '0');
   const ymd = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
   const monthKey = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
@@ -619,21 +619,103 @@
     if (!months.includes(fam.month)) [fam.month] = months;
     const tab = (v, label) => `<button class="tab" type="button" role="tab" aria-selected="${fam.view === v}" data-view="${v}">${label}</button>`;
     return `<div class="card">
-      <div class="cardhead"><h2>Reports</h2><div class="tabs" role="tablist" aria-label="Report type">${tab('day', 'Daily report')}${tab('month', 'Monthly report')}</div></div>
+      <div class="rtabs" role="tablist" aria-label="Report type">${tab('day', 'Daily report')}${tab('month', 'Monthly report')}</div>
       <div class="rbar">
         ${fam.view === 'day'
-          ? `<label class="rfield"><span>Date</span><input class="input" type="date" id="repDay" min="${min}" max="${max}" value="${fam.day}"></label>`
-          : `<label class="rfield"><span>Month</span><select class="select" id="repMonth">${months.map((m) => `<option value="${m}" ${m === fam.month ? 'selected' : ''}>${esc(monthName(m))}</option>`).join('')}</select></label>`}
+          ? `<label class="rpick">${icon('i-cal')}<input type="date" id="repDay" min="${min}" max="${max}" value="${fam.day}" aria-label="Date"></label>`
+          : `<label class="rpick">${icon('i-cal')}<select id="repMonth" aria-label="Month">${months.map((m) => `<option value="${m}" ${m === fam.month ? 'selected' : ''}>${esc(monthName(m))}</option>`).join('')}</select></label>`}
         <button class="btn sm" type="button" id="repPdf">${icon('i-down')}Download PDF</button>
       </div>
-      <p class="hint">Reports include entries from the day the family registered (${esc(fmtDay(f.created))}) onwards.</p>
+      <div id="repSum"></div>
+      <p class="hint">Click Breastfeeding, Bottle feeding, Sleep or Diapers to see that chart. Download PDF saves the full ${fam.view === 'day' ? 'daily' : 'monthly'} report, with entries from the day the family registered (${esc(fmtDay(f.created))}) onwards.</p>
       <div id="repWarn"></div>
-      <iframe class="repview" id="repView" title="Report preview" hidden></iframe>
     </div>`;
   }
 
+  // The chosen day's (or month's) totals above the report. Breastfeeding, bottle, sleep and diapers open
+  // that category's hour-by-hour chart and entry table (fam.detail); the rest are plain numbers.
+  const hmText = (min) => { const h = Math.floor(min / 60); const m = Math.round(min % 60); return h ? `${h}h${m ? ` ${m}m` : ''}` : `${m}m`; };
+  const clock = (ms) => new Date(ms).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' });
+  const DIAPER_LABEL = { urine: 'Wet', stool: 'Dirty', both: 'Wet + dirty', dry: 'Dry' };
+  function daySumHtml(n) {
+    const plural = (c, w) => `${c} ${w}${c === 1 ? '' : 's'}`;
+    const cell = (k, v, sub, key) => (key
+      ? `<button class="dsum-c dsum-btn" type="button" data-detail="${key}" aria-pressed="${fam.detail === key}" aria-controls="dDetail"><span>${k}</span><b>${v}</b><small>${sub}</small></button>`
+      : `<div class="dsum-c"><span>${k}</span><b>${v}</b><small>${sub}</small></div>`);
+    const month = fam.view === 'month';
+    return `<div class="dsum">
+      ${cell('Breastfeeding', n.breast, n.breast ? `${hmText(n.breastMin)} in all` : 'None recorded', 'breast')}
+      ${cell('Bottle feeding', n.bottle, n.bottle ? `${num(n.bottleMl)} mL in all` : 'None recorded', 'bottle')}
+      ${month
+        ? cell('Sleep', n.sleepDays ? hmText(n.sleepSecs / 60 / n.sleepDays) : '—', n.sleepDays ? `A day, over ${plural(n.sleepDays, 'day')}` : 'Not recorded', 'sleep')
+        : cell('Sleep', n.sleeps ? hmText(n.sleepSecs / 60) : '—', n.sleeps ? plural(n.sleeps, 'sleep') : 'Not recorded', 'sleep')}
+      ${cell('Diapers', n.diapers, n.diapers ? `${n.wet} wet · ${n.dirty} dirty` : 'None recorded', 'diaper')}
+      ${cell('Medicines', n.meds, n.skipped ? `${n.skipped} skipped` : n.meds ? 'Doses given' : 'None recorded')}
+      ${cell('Temperature', n.temp != null ? `${n.temp.toFixed(1)} °C` : '—', n.temps > 1 ? `Highest of ${n.temps} readings` : n.temps ? '1 reading' : 'Not recorded')}
+      ${cell('Weight', n.weight ? esc(n.weight) : '—', n.weight ? (month ? 'Latest this month' : 'Measured this day') : 'Not recorded')}
+    </div><div id="dDetail"></div>`;
+  }
+  // [title, the daily report's section showing it, table head, table row]
+  const DETAIL = {
+    breast: ['Breastfeeding', 'Breastfeeding pattern', ['Time', 'Left', 'Right', 'Total'], (e) => [clock(e.at), `${e.left} min`, `${e.right} min`, `${e.left + e.right} min`]],
+    bottle: ['Bottle feeding', 'Bottle feeding pattern', ['Time', 'Duration', 'Amount'], (e) => [clock(e.at), e.min ? `${e.min} min` : '—', `${e.ml} mL`]],
+    sleep: ['Sleep', 'Sleep pattern', ['Fell asleep', 'Woke up', 'Duration'], (e) => [clock(e.at), clock(e.end), hmText((e.end - e.at) / 6e4)]],
+    diaper: ['Diapers', 'Diaper monitoring pattern', ['Time', 'Type'], (e) => [clock(e.at), DIAPER_LABEL[e.type] || e.type]],
+  };
+  // The monthly view: one table row per day with that kind of entry.
+  const dayName = (ms) => new Date(ms).toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
+  const MONTH_TABLE = {
+    breast: [['Date', 'Feeds', 'Left', 'Right', 'Total'], (e) => [dayName(e.at), e.n, `${e.left} min`, `${e.right} min`, hmText(e.left + e.right)]],
+    bottle: [['Date', 'Feeds', 'Duration', 'Amount'], (e) => [dayName(e.at), e.n, e.min ? `${e.min} min` : '—', `${e.ml} mL`]],
+    sleep: [['Date', 'Sleeps', 'Total sleep'], (e) => [dayName(e.at), e.n, hmText(e.secs / 60)]],
+    diaper: [['Date', 'Changes', 'Wet', 'Dirty'], (e) => [dayName(e.at), e.n, e.wet, e.dirty]],
+  };
+  function detailHtml(n) {
+    const month = fam.view === 'month';
+    const [title] = DETAIL[fam.detail];
+    const [headCols, row] = month ? MONTH_TABLE[fam.detail] : DETAIL[fam.detail].slice(2);
+    const list = n.lists[fam.detail];
+    const [y, m, d] = (month ? `${fam.month}-1` : fam.day).split('-').map(Number);
+    const when = month ? monthName(fam.month) : new Date(y, m - 1, d).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+    return `<div class="dpanel">
+      <div class="cardhead"><h3>${esc(title)} · ${esc(when)}</h3><button class="btn sm ghost" type="button" id="dClose">Close</button></div>
+      ${list.length ? `<iframe class="dframe" id="dFrame" title="${esc(title)} chart"></iframe>
+        <div class="tablewrap"><table><thead><tr>${headCols.map((h) => `<th class="nosort">${esc(h)}</th>`).join('')}</tr></thead>
+        <tbody>${list.map((e) => `<tr>${row(e).map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
+        : `<p class="empty">No ${esc(title.toLowerCase())} recorded ${month ? 'this month' : 'on this day'}.</p>`}
+    </div>`;
+  }
+  // The chosen category's charts, cut from the daily report itself so they look exactly like the PDF.
+  function drawDetail(reportHtml) {
+    const frame = $('dFrame'); if (!frame || !reportHtml) return;
+    const doc = new DOMParser().parseFromString(reportHtml, 'text/html');
+    const want = DETAIL[fam.detail][1].toLowerCase();
+    const sec = [...doc.querySelectorAll('section')].find((x) => x.querySelector('h2')?.textContent.toLowerCase().includes(want));
+    if (!sec) { frame.replaceWith(Object.assign(document.createElement('p'), { className: 'empty', textContent: 'This chart is not in the report for this day.' })); return; }
+    sec.querySelector('h2').remove();
+    frame.onload = () => {
+      try {
+        const d = frame.contentDocument;
+        const fit = () => { frame.style.height = `${d.documentElement.scrollHeight}px`; };
+        fit(); new ResizeObserver(fit).observe(d.body);
+      } catch (_) { /* keeps its CSS height */ }
+    };
+    frame.srcdoc = `<!doctype html><html><head>${doc.head.innerHTML}<style>body{margin:0 auto;padding:0;max-width:720px}section{margin:0}</style></head><body>${sec.outerHTML}</body></html>`;
+  }
+
   function wireReport(f, baby, records) {
-    let current = null;
+    let current = null; let daySum = null;
+    const showDetail = () => {
+      const box = $('dDetail'); if (!box) return;
+      $('repSum').querySelectorAll('[data-detail]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.detail === fam.detail)));
+      box.innerHTML = fam.detail && daySum ? detailHtml(daySum) : '';
+      if (fam.detail && daySum) { drawDetail(current?.html); $('dClose').onclick = () => { fam.detail = null; showDetail(); }; }
+    };
+    $('repSum').onclick = (e) => {
+      const b = e.target.closest('[data-detail]'); if (!b) return;
+      fam.detail = fam.detail === b.dataset.detail ? null : b.dataset.detail;
+      showDetail();
+    };
     const build = () => {
       const R = window.CradlewellReport;
       if (!R) return { empty: 'The report code did not load. Refresh the page.' };
@@ -647,22 +729,20 @@
     };
     const render = () => {
       try { current = build(); } catch (err) { current = { empty: `The report could not be built: ${err.message}` }; }
-      const view = $('repView');
+      let sum = ''; daySum = null;
+      const R = window.CradlewellReport;
+      if (current.html && R?.daySummary) {
+        try {
+          if (fam.view === 'day') { const [y, m, d] = fam.day.split('-').map(Number); daySum = R.daySummary({ records, day: new Date(y, m - 1, d) }); }
+          else { const [y, m] = fam.month.split('-').map(Number); daySum = R.monthTotals({ records, month: new Date(y, m - 1, 15) }); }
+          sum = daySumHtml(daySum);
+        } catch (_) { daySum = null; /* the report below still shows */ }
+      }
+      $('repSum').innerHTML = sum;
+      showDetail();
+      // The full report is not shown on the page (only the tiles and the chosen chart); Download PDF saves all of it.
       $('repPdf').disabled = !current.html;
       $('repWarn').innerHTML = current.html ? '' : `<div class="warnbox" role="status">${icon('i-alert')}<span>${esc(current.empty || 'No data available.')} Choose another ${fam.view === 'day' ? 'date' : 'month'}.</span></div>`;
-      view.hidden = !current.html;
-      if (current.html) {
-        // Grows to the report's full height (re-measured when the width changes), so it has no inner scrollbar.
-        view.onload = () => {
-          try {
-            const doc = view.contentDocument;
-            const fit = () => { view.style.height = `${doc.documentElement.scrollHeight + view.offsetHeight - view.clientHeight}px`; }; // + the border
-            fit();
-            new ResizeObserver(fit).observe(doc.body);
-          } catch (_) { /* keeps its CSS height */ }
-        };
-        view.srcdoc = current.html;
-      }
     };
     $('famReport').querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => {
       if (fam.view === b.dataset.view) return;
