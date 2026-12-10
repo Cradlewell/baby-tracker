@@ -119,9 +119,10 @@
   }
 
   // ---------- Pieces ----------
-  const tile = (ic, colour, k, v, s, vColour = '') => `
-    <div class="tile"><div class="ic ${colour}">${icon(ic)}</div>
-      <div style="min-width:0"><div class="k">${esc(k)}</div><div class="v ${vColour}">${typeof v === 'number' ? num(v) : esc(v)}</div>${s ? `<div class="s">${s}</div>` : ''}</div></div>`;
+  const tile = (ic, k, v, s) => `
+    <div class="tile"><div class="k">${icon(ic)}${esc(k)}</div>
+      <div class="v">${typeof v === 'number' ? num(v) : esc(v)}</div>${s ? `<div class="s">${s}</div>` : ''}</div>`;
+  const level = (k, label) => `<span class="eng"><i class="sw b-${k}"></i>${esc(label)}</span>`;
   const head = (title, sub, actions = '') => `<div class="pagehead"><div><h1>${esc(title)}</h1>${sub ? `<p>${esc(sub)}</p>` : ''}</div>${actions ? `<div class="actions">${actions}</div>` : ''}</div>`;
   const carePill = (n) => (n ? '<span class="pill p-nurse">Nurse-assisted</span>' : '<span class="pill p-self">Self-tracking</span>');
   // Parent engagement, from the family's own tracking: days with entries in the last 7 days
@@ -147,7 +148,7 @@
       <div class="eng-top"><div><div class="eng-k">Total active parents</div><div class="eng-n"><b>${num(active)}</b><span class="t-high">${total ? Math.round((active / total) * 100) : 0}% active</span></div></div>
         <div class="eng-reg">${num(total)} registered parent${total === 1 ? '' : 's'}</div></div>
       <div class="eng-bar" role="img" aria-label="${esc(ENGAGE.map(([k, label]) => `${label} ${n[k]}`).join(', '))}">${ENGAGE.filter(([k]) => n[k]).map(([k, label]) => `<i class="b-${k}" style="flex:${n[k]}" title="${esc(label)}: ${n[k]}"></i>`).join('')}</div>
-      <div class="eng-legend">${ENGAGE.map(([k, label, s]) => `<div${n[k] ? '' : ' class="zero"'}><b class="t-${k}">${num(n[k])}</b><span class="t-${k}">${esc(label)}</span><small>${esc(s)}</small></div>`).join('')}</div>
+      <div class="eng-legend">${ENGAGE.map(([k, label, s]) => `<div${n[k] ? '' : ' class="zero"'}><b>${num(n[k])}</b><span><i class="sw b-${k}"></i>${esc(label)}</span><small>${esc(s)}</small></div>`).join('')}</div>
     </div>`;
   }
   // Why a family needs a follow-up: [pill class, plain text] flags, shared by Needs attention, the
@@ -255,7 +256,7 @@
         ['Last tracked', (r) => r.lastTracked || '', (r) => (r.lastTracked ? esc(tracked(r.lastTracked)) : '<span class="dim">Never</span>')],
         // Engagement and days with entries in the last 7 days, e.g. "Active · 2/7". Sorts by level, then days.
         ['Engagement', (r) => (ENGAGE.length - ENGAGE.findIndex(([k]) => k === engagement(r))) * 10 + r.days7,
-          (r) => `<span class="eng t-${engagement(r)}">${esc(ENGAGE_LABEL[engagement(r)])}</span> <span class="dim">· ${r.days7}/7</span>`],
+          (r) => `${level(engagement(r), ENGAGE_LABEL[engagement(r)])} <span class="dim">· ${r.days7}/7</span>`],
       ],
       sort: [1, 'desc'],
       open: (id) => openFamily(id),
@@ -383,10 +384,10 @@
       const t = o.totals; const care = o.care;
       return `${head('Overview', 'Monitor families, nursing care and app activity.')}
         <div class="tiles four">
-          ${tile('i-phone', 'c-purple', 'App accounts', t.appUsers, 'Accounts created in the app', 'v-purple')}
-          ${tile('i-baby', 'c-blue', 'Babies', t.babies, 'Registered baby profiles')}
-          ${tile('i-users', 'c-teal', 'Self-tracking', care.selfTracking, `${pct(care.selfTracking, t.families)} of families`, 'v-teal')}
-          ${tile('i-heart', 'c-nurse', 'Nurse-assisted', care.nurseAssisted, `${pct(care.nurseAssisted, t.families)} of families`, 'v-nurse')}
+          ${tile('i-phone', 'App accounts', t.appUsers, 'Accounts created in the app')}
+          ${tile('i-baby', 'Babies', t.babies, 'Registered baby profiles')}
+          ${tile('i-users', 'Self-tracking', care.selfTracking, `${pct(care.selfTracking, t.families)} of families`)}
+          ${tile('i-heart', 'Nurse-assisted', care.nurseAssisted, `${pct(care.nurseAssisted, t.families)} of families`)}
         </div>${engagementCard(f)}${attentionCard(f)}${pendingCard(o.pendingNurses, o.approvalDays)}${listCard('clients')}`;
     },
     clients() {
