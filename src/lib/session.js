@@ -251,18 +251,22 @@ const FAMILY_KEYS = ['@cradlewell_active', '@cradlewell_notif_read', '@cw_remind
 async function endLocalSession() {
   // Every family's copy, not only the one open now: a nurse may log out from "choose client",
   // or after the login expired, when no family is open.
-  await clearAllClientData().catch(() => {});
-  await clearRunningTimers();
-  await deleteReportFiles();
-  // A logged-out phone should not keep ringing for clients' medicines and vaccines.
-  await cancelAllReminders();
-  // The PIN belonged to whoever was logged in; the next person sets their own.
-  await useSettingsStore.getState().disableLock();
-  await tokenStore.remove().catch(() => {});
-  await AsyncStorage.removeItem(PROFILE_KEY).catch(() => {});
-  const keys = await AsyncStorage.getAllKeys().catch(() => []);
-  const family = keys.filter((k) => FAMILY_KEYS.includes(k) || k.startsWith('@cw_vacc_reminders_on_'));
-  if (family.length) await AsyncStorage.multiRemove(family).catch(() => {});
+  // The steps touch different things, so they run together rather than one after another.
+  await Promise.all([
+    clearAllClientData().catch(() => {}),
+    clearRunningTimers(),
+    deleteReportFiles(),
+    // A logged-out phone should not keep ringing for clients' medicines and vaccines.
+    cancelAllReminders(),
+    // The PIN belonged to whoever was logged in; the next person sets their own.
+    useSettingsStore.getState().disableLock().catch(() => {}),
+    tokenStore.remove().catch(() => {}),
+    AsyncStorage.removeItem(PROFILE_KEY).catch(() => {}),
+    AsyncStorage.getAllKeys().then((keys) => {
+      const family = keys.filter((k) => FAMILY_KEYS.includes(k) || k.startsWith('@cw_vacc_reminders_on_'));
+      return family.length ? AsyncStorage.multiRemove(family) : null;
+    }).catch(() => {}),
+  ]);
   setApiToken(null);
   resetInMemoryState();
   applyState(null, null);
@@ -275,7 +279,9 @@ export const changePassword = (currentPassword, newPassword, confirmPassword) =>
 export async function logout() {
   // Upload anything saved offline first: logging out removes this phone's copy.
   await flushPending().catch(() => {});
-  await api.post('/auth/logout').catch(() => {});
+  // Tell the server without waiting for its answer, so a slow network or a waking server no
+  // longer holds up logout. The token is read when the request starts, before it is cleared below.
+  api.post('/auth/logout').catch(() => {});
   await endLocalSession();
 }
 
