@@ -432,14 +432,26 @@
       if (!o || !f) return loading();
       const t = o.totals; const care = o.care; const n = engageCounts(f);
       const dot = (k) => `<i class="sw b-${k}"></i>`;
+      const self = care.selfTracking; const nurse = care.nurseAssisted; const both = self + nurse;
       return `${head('Overview', 'Monitor families, nursing care and app activity.')}
-        <div class="tiles">
-          ${tile(icon('i-phone'), 'App downloads', t.appUsers, 'Accounts created in the app')}
+        <h2 class="sect">Platform overview</h2>
+        <div class="tiles four">
+          ${tile(icon('i-phone'), 'Registered users', t.appUsers, 'Parent and nurse accounts')}
+          ${tile(icon('i-users'), 'Total parents', t.families, 'Registered families')}
           ${tile(icon('i-baby'), 'Total babies', t.babies, 'All baby profiles')}
-          ${tile(icon('i-users'), 'Self-tracking', care.selfTracking, `${pct(care.selfTracking, t.families)} of families`)}
+          ${tile(icon('i-steth'), 'Total nurses', t.nurses, 'Approved nurses')}
+        </div>
+        <h2 class="sect">Parent engagement</h2>
+        <div class="tiles four">
           ${tile(dot('high'), 'Highly active', n.high, 'Entries on 5–7 of the last 7 days')}
           ${tile(dot('active'), 'Active', n.active, 'Entries on 1–4 of the last 7 days')}
           ${tile(dot('risk'), 'At risk', n.risk, 'No entries for 7–14 days')}
+          ${tile(dot('idle'), 'Inactive', n.idle, 'No entries for 15+ days')}
+        </div>
+        <div class="card care">
+          <div><b>Tracking method</b><span>Self-tracking: ${num(self)}</span><span>Nurse-assisted: ${num(nurse)}</span></div>
+          <div class="care-bar" role="img" aria-label="Self-tracking ${pct(self, both)}, nurse-assisted ${pct(nurse, both)}"><i style="width:${both ? (self / both) * 100 : 0}%"></i></div>
+          <span class="care-pct">${both ? pct(self, both) : '—'} self-tracking</span>
         </div>${activityCard()}${pendingCard(o.pendingNurses, o.approvalDays)}${attentionCard(f)}`;
     },
     clients() {

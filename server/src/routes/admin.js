@@ -107,6 +107,7 @@ adminRouter.get('/overview', async (_req, res) => {
       appUsers: users.filter((u) => u.role === 'nurse' || u.role === 'client').length,
       families: Number(fam.n),
       babies: Number(bab.n),
+      nurses: users.filter((u) => u.role === 'nurse' && u.approval_status === 'approved').length,
     },
   });
 });

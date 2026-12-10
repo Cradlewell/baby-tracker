@@ -125,6 +125,15 @@
 
   /* ---------- Tiles: a label, the figure, what it is out of ---------- */
   .tiles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .tiles.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .sect { font-size: 14px; font-weight: 600; color: var(--muted); margin: 4px 0 10px; }
+  .care { display: flex; align-items: center; gap: 24px; padding: 14px 20px; margin-bottom: 16px; }
+  .care > div:first-child { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 20px; min-width: 260px; }
+  .care b { width: 100%; font-weight: 600; font-size: 14px; }
+  .care span { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .care-bar { flex: 1; height: 8px; border-radius: 4px; background: #E5DCF7; overflow: hidden; }
+  .care-bar i { display: block; height: 100%; background: var(--brand); border-radius: 4px; }
+  .care .care-pct { color: var(--brand-ink); font-weight: 500; white-space: nowrap; }
   .tile { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px 20px; box-shadow: var(--shadow); min-width: 0; }
   .tile .k { display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--muted); line-height: 1.3; }
   .tile .k .icon { width: 16px; height: 16px; }
@@ -302,7 +311,8 @@
   .derr { color: var(--bad); font-size: 13px; margin-top: 8px; min-height: 18px; }
 
   /* ---------- Small screens ---------- */
-  @media (max-width: 1200px) { .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  @media (max-width: 1200px) { .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } .tiles.four { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 640px) { .care { flex-wrap: wrap; gap: 10px; } .care > div:first-child { min-width: 0; } .care-bar { flex-basis: 100%; } }
   @media (max-width: 960px) {
     .shell { grid-template-columns: 1fr; }
     aside { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--line); }
