@@ -119,8 +119,8 @@
   }
 
   // ---------- Pieces ----------
-  const tile = (ic, k, v, s) => `
-    <div class="tile"><div class="k">${icon(ic)}${esc(k)}</div>
+  const tile = (mark, k, v, s) => `
+    <div class="tile"><div class="k">${mark}${esc(k)}</div>
       <div class="v">${typeof v === 'number' ? num(v) : esc(v)}</div>${s ? `<div class="s">${s}</div>` : ''}</div>`;
   const level = (k, label) => `<span class="eng"><i class="sw b-${k}"></i>${esc(label)}</span>`;
   const head = (title, sub, actions = '') => `<div class="pagehead"><div><h1>${esc(title)}</h1>${sub ? `<p>${esc(sub)}</p>` : ''}</div>${actions ? `<div class="actions">${actions}</div>` : ''}</div>`;
@@ -139,18 +139,53 @@
   }
   const engagement = (r) => (!r.lastTracked ? 'new' : r.days7 >= 5 ? 'high' : r.days7 >= 1 ? 'active' : idleDays(r.lastTracked) <= 14 ? 'risk' : 'idle');
   const tracked = (iso) => { if (!iso) return 'Never'; const d = idleDays(iso); return d === 0 ? 'Today' : d === 1 ? 'Yesterday' : `${d} days ago`; };
-  function engagementCard(f) {
+  function engageCounts(f) {
     const n = Object.fromEntries(ENGAGE.map(([k]) => [k, 0]));
     f.forEach((r) => { n[engagement(r)] += 1; });
-    const total = f.length; const active = n.high + n.active;
-    return `<div class="card eng-card">
-      <div class="cardhead"><div><h2>Parent engagement</h2><p class="sub">Based on monitoring activity</p></div><span class="chipnote">${icon('i-cal')}Last 7 days</span></div>
-      <div class="eng-top"><div><div class="eng-k">Total active parents</div><div class="eng-n"><b>${num(active)}</b><span class="t-high">${total ? Math.round((active / total) * 100) : 0}% active</span></div></div>
-        <div class="eng-reg">${num(total)} registered parent${total === 1 ? '' : 's'}</div></div>
-      <div class="eng-bar" role="img" aria-label="${esc(ENGAGE.map(([k, label]) => `${label} ${n[k]}`).join(', '))}">${ENGAGE.filter(([k]) => n[k]).map(([k, label]) => `<i class="b-${k}" style="flex:${n[k]}" title="${esc(label)}: ${n[k]}"></i>`).join('')}</div>
-      <div class="eng-legend">${ENGAGE.map(([k, label, s]) => `<div${n[k] ? '' : ' class="zero"'}><b>${num(n[k])}</b><span><i class="sw b-${k}"></i>${esc(label)}</span><small>${esc(s)}</small></div>`).join('')}</div>
-    </div>`;
+    return n;
   }
+  // Parent tracking activity: families with at least one entry per India-time day, last 30 days.
+  const IST = 19800000;
+  const lastDays = (count) => Array.from({ length: count }, (_, i) => new Date(Date.now() + IST - (count - 1 - i) * 864e5).toISOString().slice(0, 10));
+  const dayText = (d, opts) => new Date(`${d}T00:00:00`).toLocaleDateString('en-IN', opts);
+  const families = (n) => `${num(n)} famil${n === 1 ? 'y' : 'ies'}`;
+  let actDays = 30;
+  const activityCard = () => `<div class="card act-card"><div class="cardhead"><div><h2>Parent tracking activity</h2>
+      <p class="sub">Families that recorded at least one entry each day</p></div>
+      <select class="select act-range" id="actRange" aria-label="Period">${[7, 14, 30, 90].map((d) => `<option value="${d}"${d === actDays ? ' selected' : ''}>Last ${d} days</option>`).join('')}</select></div>
+      <div class="act" id="act"></div></div>`;
+  function drawActivity() {
+    const box = $('act'); const rows = data.overview?.activity;
+    if (!box || !rows) return;
+    const range = $('actRange'); if (range) range.onchange = () => { actDays = Number(range.value); drawActivity(); };
+    const by = new Map(rows.map((r) => [r.day, r.n]));
+    const days = lastDays(actDays); const vals = days.map((d) => by.get(d) || 0); const last = days.length - 1;
+    const W = box.clientWidth; const H = 220; const L = 32; const R = 8; const T = 10; const B = 28;
+    const step = Math.max(1, Math.ceil(Math.max(...vals, 4) / 4)); const top = step * 4;
+    const x = (i) => L + (i * (W - L - R)) / last;
+    const y = (v) => T + (H - T - B) * (1 - v / top);
+    const pts = vals.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`);
+    const grid = [0, 1, 2, 3, 4].map((k) => `<line class="g" x1="${L}" x2="${W - R}" y1="${y(k * step)}" y2="${y(k * step)}"/><text x="${L - 8}" y="${y(k * step) + 4}" text-anchor="end">${k * step}</text>`).join('');
+    // A date label every `gap` days, counted back from today so the last one is today.
+    const gap = { 7: 1, 14: 2, 30: 7, 90: 14 }[actDays];
+    const xl = days.map((d, i) => ((last - i) % gap ? '' : `<text x="${x(i)}" y="${H - 6}" text-anchor="${i === last ? 'end' : i === 0 ? 'start' : 'middle'}">${esc(dayText(d, { day: 'numeric', month: 'short' }))}</text>`)).join('');
+    box.innerHTML = `<svg width="${W}" height="${H}" role="img" aria-label="Families tracking per day, last ${actDays} days. Today: ${families(vals[last])}. Highest: ${families(Math.max(...vals))}.">
+        ${grid}${xl}<path class="area" d="M${pts.join('L')}L${x(last)},${y(0)}L${x(0)},${y(0)}Z"/>
+        <polyline class="line" points="${pts.join(' ')}"/>
+        ${(W - L - R) / last >= 12 ? vals.map((v, i) => `<circle class="pt" cx="${x(i)}" cy="${y(v)}" r="3.5"/>`).join('') : ''}<circle class="end" cx="${x(last)}" cy="${y(vals[last])}" r="4.5"/>
+        <g class="hover" hidden><line class="cross" y1="${T}" y2="${y(0)}"/><circle r="5"/></g></svg><div class="tip" hidden></div>`;
+    const hover = box.querySelector('.hover'); const tip = box.querySelector('.tip');
+    box.onmousemove = (e) => {
+      const i = Math.max(0, Math.min(last, Math.round(((e.clientX - box.getBoundingClientRect().left - L) / (W - L - R)) * last)));
+      hover.removeAttribute('hidden'); tip.hidden = false;
+      hover.querySelector('line').setAttribute('x1', x(i)); hover.querySelector('line').setAttribute('x2', x(i));
+      hover.querySelector('circle').setAttribute('cx', x(i)); hover.querySelector('circle').setAttribute('cy', y(vals[i]));
+      tip.textContent = `${dayText(days[i], { weekday: 'short', day: 'numeric', month: 'short' })} · ${families(vals[i])}`;
+      tip.style.left = `${Math.max(70, Math.min(W - 70, x(i)))}px`; tip.style.top = `${y(vals[i])}px`;
+    };
+    box.onmouseleave = () => { hover.setAttribute('hidden', ''); tip.hidden = true; };
+  }
+  window.addEventListener('resize', () => requestAnimationFrame(drawActivity));
   // Why a family needs a follow-up: [pill class, plain text] flags, shared by Needs attention, the
   // families table, its filter and the CSV. Higher score = more urgent; contacted ones sink.
   function followUp(r) {
@@ -197,8 +232,14 @@
     }
     return out;
   }
+  // Overview's list: only families at risk (no entries for 7–14 days), longest idle first;
+  // ones contacted in the last 7 days sink to the bottom.
+  // At-risk families not yet called since their last entry. Contacted ones drop off (Undo is on the
+  // family page) and only come back if they track again and then go quiet again.
   function attentionItems(f) {
-    return f.map((r) => ({ r, ...followUp(r) })).filter((x) => x.flags.length).sort((a, b) => b.score - a.score);
+    return f.filter((r) => engagement(r) === 'risk' && !(r.lastContact && new Date(r.lastContact.at) > new Date(r.lastTracked)))
+      .map((r) => ({ r, flags: [['p-warn', `No entries for ${idleDays(r.lastTracked)} days`]], score: idleDays(r.lastTracked) }))
+      .sort((a, b) => b.score - a.score);
   }
   // A "Contacted" mark counts for 7 days, then the family comes back to the top if still idle.
   const contactedRecently = (r) => r.lastContact && Date.now() - new Date(r.lastContact.at).getTime() < 7 * 864e5;
@@ -206,25 +247,25 @@
   const ATT_MAX = 15;
   function attentionCard(f) {
     const items = attentionItems(f);
-    return `<div class="card att-card"><div class="cardhead"><div><h2>Needs attention</h2><p class="sub">Families to follow up with: feeding, diaper or medicine alerts today, no entries for 7+ days, a vaccine 1–60 days overdue, or vaccines not being ticked</p></div>
+    return `<div class="card att-card"><div class="cardhead"><div><h2>At risk families</h2><p class="sub">No entries for 7–14 days. Call them, then mark them contacted to clear them from this list.</p></div>
         ${items.length ? `<span class="count">${items.length}</span>` : ''}</div>
-      ${items.length ? `<input class="search" id="attSearch" type="search" placeholder="Search family, phone or alert…" aria-label="Search families that need attention">
+      ${items.length ? `<input class="search" id="attSearch" type="search" placeholder="Search family or phone…" aria-label="Search at risk families">
         <div id="attList">${attentionList(items, '')}</div>`
-        : `<p class="allgood">${icon('i-heart')}No feeding, diaper or medicine alerts, every family tracked in the last week, and no vaccines are overdue.</p>`}</div>`;
+        : `<p class="allgood">${icon('i-heart')}No families at risk right now.</p>`}</div>`;
   }
-  // The most urgent 15 that match the search (name, client ID, phone or alert text).
+  // The most urgent 15 that match the search (name, phone or problem).
   function attentionList(items, q) {
     const digits = q.replace(/\D/g, '');
     const hits = items.filter(({ r, flags }) => !q
-      || [r.name, r.code, ...flags.map((x) => x[1])].some((t) => String(t).toLowerCase().includes(q))
+      || [r.name, ...flags.map((x) => x[1])].some((t) => String(t).toLowerCase().includes(q))
       || (digits.length >= 3 && String(r.phone).includes(digits)));
     if (!hits.length) return '<p class="empty">Nothing matches your search.</p>';
-    return `<div class="att">${hits.slice(0, ATT_MAX).map(({ r, flags, done }) => `<div class="att-row${done ? ' done' : ''}">
-          <button class="att-name" type="button" data-family="${r.id}"><span class="name">${esc(r.name)}</span><span class="code">${esc(r.code)} · ${esc(phone(r.phone))}</span></button>
-          <div class="att-why">${pills(flags)}${done ? `<span class="pill p-good">${icon('i-ok')}${contactedText(r.lastContact)}</span>` : ''}</div>
-          <div class="att-act">${done
-            ? `<button class="btn sm ghost" type="button" data-uncontact="${r.lastContact.id}" data-fam="${r.id}">Undo</button>`
-            : `<button class="btn sm" type="button" data-contacted="${r.id}">${icon('i-ok')}Mark contacted</button>`}</div></div>`).join('')}</div>
+    return `<div class="tablewrap"><table class="att-table"><thead><tr><th class="nosort">Name</th><th class="nosort">Phone number</th><th class="nosort">Problem</th><th class="nosort"></th></tr></thead>
+      <tbody>${hits.slice(0, ATT_MAX).map(({ r, flags }) => `<tr class="att-row">
+          <td><button class="att-name" type="button" data-family="${r.id}"><span class="name">${esc(r.name)}</span></button></td>
+          <td>${esc(phone(r.phone))}</td>
+          <td><div class="att-why">${pills(flags)}</div></td>
+          <td class="decide"><div class="att-act"><button class="btn sm" type="button" data-contacted="${r.id}">${icon('i-ok')}Mark contacted</button></div></td></tr>`).join('')}</tbody></table></div>
       <p class="foot">${hits.length > ATT_MAX ? `Showing the ${ATT_MAX} most urgent of ${hits.length}. Search to find the others.` : `Showing ${hits.length} of ${items.length}`}</p>`;
   }
   function wireAttention(root) {
@@ -381,14 +422,17 @@
     overview() {
       const o = data.overview; const f = data.families;
       if (!o || !f) return loading();
-      const t = o.totals; const care = o.care;
+      const t = o.totals; const care = o.care; const n = engageCounts(f);
+      const dot = (k) => `<i class="sw b-${k}"></i>`;
       return `${head('Overview', 'Monitor families, nursing care and app activity.')}
-        <div class="tiles four">
-          ${tile('i-phone', 'App accounts', t.appUsers, 'Accounts created in the app')}
-          ${tile('i-baby', 'Babies', t.babies, 'Registered baby profiles')}
-          ${tile('i-users', 'Self-tracking', care.selfTracking, `${pct(care.selfTracking, t.families)} of families`)}
-          ${tile('i-heart', 'Nurse-assisted', care.nurseAssisted, `${pct(care.nurseAssisted, t.families)} of families`)}
-        </div>${engagementCard(f)}${attentionCard(f)}${pendingCard(o.pendingNurses, o.approvalDays)}${listCard('clients')}`;
+        <div class="tiles">
+          ${tile(icon('i-phone'), 'App downloads', t.appUsers, 'Accounts created in the app')}
+          ${tile(icon('i-baby'), 'Total babies', t.babies, 'All baby profiles')}
+          ${tile(icon('i-users'), 'Self-tracking', care.selfTracking, `${pct(care.selfTracking, t.families)} of families`)}
+          ${tile(dot('high'), 'Highly active', n.high, 'Entries on 5–7 of the last 7 days')}
+          ${tile(dot('active'), 'Active', n.active, 'Entries on 1–4 of the last 7 days')}
+          ${tile(dot('risk'), 'At risk', n.risk, 'No entries for 7–14 days')}
+        </div>${activityCard()}${pendingCard(o.pendingNurses, o.approvalDays)}${attentionCard(f)}`;
     },
     clients() {
       if (!data.families) return loading();
@@ -411,6 +455,7 @@
       loadBaby();
     }));
     if (page === 'family') loadBaby();
+    drawActivity();
     wirePendingSearch();
     wireAttention($('page'));
     $('attSearch')?.addEventListener('input', (e) => {

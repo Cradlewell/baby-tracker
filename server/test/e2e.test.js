@@ -814,7 +814,7 @@ test('at most 4 codes a day go to the same email', async () => {
 test('admin dashboard: only admin-role accounts log in; families, follow-ups, contacts and the activity log', async () => {
   const page = await fetch(`${base}/admin/`);
   assert.equal(page.status, 200);
-  assert.match(await page.text(), /Cradlewell Admin Portal/);
+  assert.match(await page.text(), /Baby Tracker Admin Portal/);
 
   const adminEmail = `boss+e2e${uniq}@example.com`;
   await registerAndVerify({ email: adminEmail, phone: phone() });
@@ -871,6 +871,9 @@ test('admin dashboard: only admin-role accounts log in; families, follow-ups, co
     assert.ok(ov.body.care.nurseAssisted >= 1);
     assert.equal(ov.body.care.nurseAssisted + ov.body.care.selfTracking, ov.body.totals.families);
     assert.ok(ov.body.totals.appUsers >= 2, 'the parent and the nurse');
+    // The feed logged above counts this family as active today (India time).
+    const todayIn = ov.body.activity.find((a) => a.day === new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 10));
+    assert.ok(todayIn && todayIn.n >= 1, JSON.stringify(ov.body.activity));
 
 
     // Needs attention: a vaccine not given and due before today is overdue; a given one is not.

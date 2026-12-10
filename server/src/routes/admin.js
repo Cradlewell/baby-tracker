@@ -75,15 +75,25 @@ async function nurseNames(ids) {
 
 adminRouter.get('/overview', async (_req, res) => {
   await removeExpiredRequests();
-  const [[users], [[fam]], [[bab]], [pairs], [crashes], [[newFamilies]]] = await Promise.all([
+  const [[users], [[fam]], [[bab]], [pairs], [crashes], [[newFamilies]], [activity]] = await Promise.all([
     authDb.query("SELECT id, role, full_name, email, phone, created_at, approval_status FROM users WHERE verification_status = 'verified'"),
     clientsDb.query('SELECT COUNT(*) AS n FROM clients'),
     clientsDb.query('SELECT COUNT(*) AS n FROM babies'),
     clientsDb.query(`SELECT DISTINCT client_id FROM client_access WHERE ${ACTIVE_ACCESS}`),
     authDb.query('SELECT COUNT(*) AS n FROM crash_reports WHERE created_at > now() - make_interval(days => 7)'),
     clientsDb.query('SELECT COUNT(*) AS n FROM clients WHERE created_at > now() - make_interval(days => 7)'),
+    // Families that recorded anything, per India-time day, today and the 29 days before.
+    clientsDb.query(
+      `SELECT (r.created_at AT TIME ZONE 'Asia/Kolkata')::date AS day, COUNT(DISTINCT b.client_id) AS n
+         FROM monitoring_records r JOIN babies b ON b.id = r.baby_id
+        WHERE r.created_at > now() - make_interval(days => 91)
+          AND (r.created_at AT TIME ZONE 'Asia/Kolkata')::date >= ?::date
+        GROUP BY 1 ORDER BY 1`,
+      [indiaDate(Date.now() - 89 * DAY)]
+    ),
   ]);
   res.json({
+    activity: activity.map((a) => ({ day: a.day, n: Number(a.n) })),
     care: { nurseAssisted: pairs.length, selfTracking: Math.max(0, Number(fam.n) - pairs.length) },
     pendingNurses: users.filter((u) => u.role === 'nurse' && u.approval_status === 'pending')
       .map((u) => ({

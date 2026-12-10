@@ -7,9 +7,6 @@
 <title>Baby Tracker Admin Portal</title>
 <link rel="icon" type="image/png" href="favicon.png">
 <style>
-  /* Cradlewell brand (src/constants/colors.js): Primary Purple #5F47FF, Primary Blue #6388FF,
-     Navy #1B1F2E, the blue-to-purple gradient at -45°, and their tints. Green / amber / red only
-     carry a status. */
   /* Calm neutrals; Cradlewell violet is the one accent (actions, selection). Green / amber / red only
      carry a status, and the engagement colours live in the engagement bar and its dots. */
   :root {
@@ -125,12 +122,26 @@
 
   /* ---------- Tiles: a label, the figure, what it is out of ---------- */
   .tiles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
-  .tiles.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .tile { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px 20px; box-shadow: var(--shadow); min-width: 0; }
   .tile .k { display: flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--muted); line-height: 1.3; }
   .tile .k .icon { width: 16px; height: 16px; }
   .tile .v { font-size: 30px; font-weight: 600; letter-spacing: -.02em; line-height: 1.15; margin-top: 8px; font-variant-numeric: tabular-nums; }
   .tile .s { font-size: 13px; color: var(--muted); margin-top: 2px; font-variant-numeric: tabular-nums; }
+  /* ---------- Parent tracking activity ---------- */
+  .act-card { margin-bottom: 16px; }
+  .act { position: relative; min-height: 220px; }
+  .act svg { display: block; overflow: visible; }
+  .act text { font-size: 12px; fill: var(--faint); font-variant-numeric: tabular-nums; }
+  .act .g { stroke: var(--grid); }
+  .act .area { fill: var(--brand); opacity: .07; }
+  .act .line { fill: none; stroke: var(--brand); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .act .pt { fill: var(--card); stroke: var(--brand); stroke-width: 2; }
+  .act-card .cardhead { align-items: flex-start; }
+  .act-range { margin-left: auto; width: auto; height: 36px; font-size: 13.5px; padding: 0 10px; flex: none; }
+  .act .end { fill: var(--brand); stroke: var(--card); stroke-width: 2; }
+  .act .cross { stroke: var(--line-strong); stroke-dasharray: 3 3; }
+  .act .hover circle { fill: var(--card); stroke: var(--brand); stroke-width: 2; }
+  .tip { position: absolute; transform: translate(-50%, calc(-100% - 12px)); background: var(--text); color: #fff; font-size: 12.5px; padding: 6px 8px; border-radius: 6px; white-space: nowrap; pointer-events: none; font-variant-numeric: tabular-nums; }
   /* ---------- Cards ---------- */
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 20px; box-shadow: var(--shadow); min-width: 0; }
   .card h2 { margin: 0; font-size: 16.5px; font-weight: 600; letter-spacing: -.005em; }
@@ -163,31 +174,9 @@
   .p-good { background: var(--good-soft); color: var(--good); }
   .p-warn { background: #FDF5E1; color: #7A5A12; }
   .p-bad { background: var(--bad-soft); color: #A82D40; }
-  /* Parent engagement: the one place with colour, each hue a level. */
-  .eng-card { margin-bottom: 16px; }
-  .eng-card .cardhead { align-items: flex-start; }
-  .eng-card .sub { margin: 2px 0 0; }
-  .chipnote { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
-  .chipnote .icon { width: 16px; height: 16px; }
-  .eng-top { display: flex; align-items: flex-end; gap: 16px; flex-wrap: wrap; margin-top: 12px; }
-  .eng-k { color: var(--muted); font-size: 13.5px; }
-  .eng-n { display: flex; align-items: baseline; gap: 10px; margin-top: 2px; }
-  .eng-n b { font-size: 30px; font-weight: 600; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
-  .eng-n span { font-size: 13.5px; font-weight: 500; }
-  .eng-reg { margin-left: auto; color: var(--muted); font-size: 13.5px; padding-bottom: 6px; font-variant-numeric: tabular-nums; }
-  .eng-bar { display: flex; gap: 2px; height: 10px; border-radius: 5px; overflow: hidden; background: var(--track); margin: 12px 0 20px; }
-  .eng-bar i { min-width: 6px; }
-  .eng-legend { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
-  .eng-legend > div { border-left: 1px solid var(--line); padding-left: 12px; }
-  .eng-legend > div:first-child { border-left: 0; padding-left: 0; }
-  .eng-legend b { display: block; font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 1.2; }
-  .eng-legend span { display: flex; align-items: center; gap: 6px; font-weight: 500; font-size: 13.5px; margin-top: 4px; }
-  .eng-legend small { color: var(--muted); font-size: 12.5px; }
   .eng { font-weight: 500; display: inline-flex; align-items: center; gap: 6px; }
   .sw { width: 8px; height: 8px; border-radius: 50%; flex: none; display: inline-block; }
-  .t-high { color: #1E7A45; }
   .b-high { background: #2E9E5B; } .b-active { background: #6388FF; } .b-risk { background: #E8B04A; } .b-idle { background: #9AA5B8; } .b-new { background: #B39DEB; }
-  @media (max-width: 640px) { .eng-legend { grid-template-columns: repeat(3, minmax(0, 1fr)); } .eng-reg { margin-left: 0; } }
 
   /* Family page */
   tr.rowlink { cursor: pointer; }
@@ -203,8 +192,6 @@
   .backlink { display: inline-flex; align-items: center; gap: 6px; background: none; border: 0; padding: 4px 0; color: var(--muted); font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; transition: color .15s var(--ease); }
   .backlink:hover { color: var(--text); }
   .backlink .icon { width: 16px; height: 16px; }
-  .eng-legend .zero b, .eng-legend .zero span { color: var(--faint); }
-  .eng-legend .zero .sw { opacity: .4; }
   a.btn { text-decoration: none; }
   /* Counts beside a card title: quiet text in a soft badge. */
   .count { margin-left: auto; min-width: 24px; height: 24px; padding: 0 8px; border-radius: 12px; background: var(--bg); color: var(--muted); font-size: 13px; font-weight: 500; display: inline-flex; align-items: center; justify-content: center; font-variant-numeric: tabular-nums; }
@@ -219,6 +206,8 @@
   .att-name:hover .name { color: var(--brand-ink); text-decoration: underline; text-underline-offset: 3px; }
   .att-why { display: flex; flex-wrap: wrap; gap: 6px; }
   .att-act { display: flex; gap: 8px; }
+  table.att-table tr.att-row { display: table-row; padding: 0; border: 0; }
+  .att-table .att-act { justify-content: flex-end; }
   .att-act .btn .icon { width: 16px; height: 16px; }
   .fam-att { border-color: #EBD9A6; }
   .fam-att .att-act { align-items: center; }
@@ -267,7 +256,7 @@
   .derr { color: var(--bad); font-size: 13px; margin-top: 8px; min-height: 18px; }
 
   /* ---------- Small screens ---------- */
-  @media (max-width: 1480px) { .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  @media (max-width: 1200px) { .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
   @media (max-width: 960px) {
     .shell { grid-template-columns: 1fr; }
     aside { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--line); }
@@ -279,11 +268,10 @@
     .today span { display: none; }
   }
   @media (max-width: 640px) {
-    .tiles, .tiles.four { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .tile { padding: 14px 16px; } .tile .v { font-size: 26px; }
     .card { padding: 16px; }
     .pagehead h1 { font-size: 24px; }
-    .eng-legend > div:nth-child(4) { border-left: 0; padding-left: 0; }
     .crumb span { display: none; } .mebtn .nm { display: none; }
   }
 </style>
