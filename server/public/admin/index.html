@@ -126,6 +126,9 @@
   /* ---------- Tiles: a label, the figure, what it is out of ---------- */
   .tiles { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
   .tiles.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .tile-link { cursor: pointer; transition: border-color .15s var(--ease); }
+  .tile-link:hover { border-color: var(--line-strong); }
+  .tile-link:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
   .sect { font-size: 14px; font-weight: 600; color: var(--muted); margin: 4px 0 10px; }
   .care { display: flex; align-items: center; gap: 24px; padding: 14px 20px; margin-bottom: 16px; }
   .care > div:first-child { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 20px; min-width: 260px; }
@@ -314,10 +317,10 @@
   @media (max-width: 1200px) { .tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } .tiles.four { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
   @media (max-width: 640px) { .care { flex-wrap: wrap; gap: 10px; } .care > div:first-child { min-width: 0; } .care-bar { flex-basis: 100%; } }
   @media (max-width: 960px) {
-    .shell { grid-template-columns: 1fr; }
-    aside { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--line); }
+    .shell { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+    aside { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--line); min-width: 0; }
     aside .brand { border-bottom: 0; padding: 14px 16px 6px; }
-    .side-nav { flex-direction: row; overflow-x: auto; padding: 6px 10px 10px; }
+    .side-nav { flex-direction: row; flex: none; overflow-x: auto; padding: 6px 10px 10px; scrollbar-width: none; }
     .side-nav button { white-space: nowrap; padding: 8px 12px; font-size: 14.5px; }
     .side-pop { display: none; }
     main { padding: 0 16px 32px; }
@@ -378,6 +381,7 @@
       <nav class="side-nav" aria-label="Sections">
         <button data-page="overview" aria-current="page"><svg class="icon"><use href="#i-grid"/></svg>Overview</button>
         <button data-page="clients"><svg class="icon"><use href="#i-users"/></svg>Families</button>
+        <button data-page="nurses"><svg class="icon"><use href="#i-steth"/></svg>Nurses</button>
         <button data-page="log"><svg class="icon"><use href="#i-clip"/></svg>Activity log</button>      </nav>
       <div class="pop side-pop">
         <div class="menu up" id="sideMenu" role="menu" hidden>

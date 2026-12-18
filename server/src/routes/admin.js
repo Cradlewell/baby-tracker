@@ -248,6 +248,23 @@ adminRouter.get('/health', async (_req, res) => {
   res.json({ babies: [...babies.values()] });
 });
 
+// Approved nurses, newest first, each with the families they can currently see.
+adminRouter.get('/nurses', async (_req, res) => {
+  const [[users], [links], [clients]] = await Promise.all([
+    authDb.query("SELECT id, full_name, email, phone, created_at FROM users WHERE role = 'nurse' AND approval_status = 'approved' AND verification_status = 'verified' ORDER BY created_at DESC"),
+    clientsDb.query(`SELECT DISTINCT user_id, client_id FROM client_access WHERE ${ACTIVE_ACCESS}`),
+    clientsDb.query('SELECT id, name FROM clients'),
+  ]);
+  const name = new Map(clients.map((c) => [Number(c.id), c.name]));
+  res.json({
+    nurses: users.map((u) => ({
+      id: Number(u.id), name: u.full_name, email: u.email, phone: u.phone, joined: iso(u.created_at),
+      families: links.filter((l) => Number(l.user_id) === Number(u.id) && name.has(Number(l.client_id)))
+        .map((l) => ({ id: Number(l.client_id), name: name.get(Number(l.client_id)) })),
+    })),
+  });
+});
+
 // The activity log, newest first (the last 500 actions).
 adminRouter.get('/log', async (_req, res) => {
   const [rows] = await clientsDb.query('SELECT id, admin_name, action, detail, created_at FROM admin_actions ORDER BY created_at DESC, id DESC LIMIT 500');

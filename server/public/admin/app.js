@@ -104,7 +104,7 @@
   // ---------- Data ----------
   const data = { overview: null, families: null, log: null, healthFlags: null };
   let page = 'overview';
-  const TITLES = { overview: 'Overview', clients: 'Families', family: 'Family', log: 'Activity log' };
+  const TITLES = { overview: 'Overview', clients: 'Families', nurses: 'Nurses', family: 'Family', log: 'Activity log' };
 
   function bell() {
     const a = data.overview?.alerts;
@@ -293,6 +293,18 @@
       sort: [(r) => followUp(r).score, 'desc'],
       open: (id) => openFamily(id),
     },
+    nurses: {
+      search: 'Search name, email or phone…', noun: ['nurse', 'nurses'],
+      rows: () => data.nurses,
+      text: (r) => [r.name, r.email, r.phone, phone(r.phone), ...r.families.map((x) => x.name)],
+      cols: [
+        ['Nurse', (r) => r.name.toLowerCase(), (r) => `<div class="who"><span class="initials" aria-hidden="true">${esc(initials(r.name))}</span><div><span class="name">${esc(r.name)}</span><span class="code">${esc(r.email)}</span></div></div>`],
+        ['Phone number', (r) => r.phone, (r) => esc(phone(r.phone))],
+        ['Joined', (r) => r.joined || '', (r) => esc(fmtDay(r.joined))],
+        ['Families assigned', (r) => r.families.length, (r) => (r.families.length ? `<span class="wrap">${esc(r.families.map((x) => x.name).join(', '))}</span>` : '<span class="dim">None yet</span>')],
+      ],
+      sort: [2, 'desc'],
+    },
     log: {
       title: 'All actions', search: 'Search admin, action, nurse or family…', noun: ['action', 'actions'],
       rows: () => data.log,
@@ -439,7 +451,7 @@
           ${tile(icon('i-phone'), 'Registered users', t.appUsers, 'Parent and nurse accounts')}
           ${tile(icon('i-users'), 'Total parents', t.families, 'Registered families')}
           ${tile(icon('i-baby'), 'Total babies', t.babies, 'All baby profiles')}
-          ${tile(icon('i-steth'), 'Total nurses', t.nurses, 'Approved nurses')}
+          ${tile(icon('i-steth'), 'Total nurses', t.nurses, 'Approved nurses').replace('<div class="tile">', '<div class="tile tile-link" role="button" tabindex="0" data-go="nurses" aria-label="Total nurses: open the Nurses page">')}
         </div>
         <h2 class="sect">Parent engagement</h2>
         <div class="tiles four">
@@ -458,6 +470,10 @@
       if (!data.families) return loading();
       return `${head('Families', 'Find a parent, select a baby and review tracking reports.')}${listCard('clients')}`;
     },
+    nurses() {
+      if (!data.nurses) return loading();
+      return `${head('Nurses', 'Approved nurses and the families they can see.')}${listCard('nurses')}`;
+    },
     log() {
       if (!data.log) return loading();
       return `${head('Activity log', 'Every change made in this dashboard: who, what and when.')}${listCard('log')}`;
@@ -468,7 +484,10 @@
   function afterRender() {
     const list = page === 'overview' ? 'clients' : page;
     if (LISTS[list] && $('list')) wireList(list);
-    $('page').querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => show(b.dataset.go)));
+    $('page').querySelectorAll('[data-go]').forEach((b) => {
+      b.addEventListener('click', () => show(b.dataset.go));
+      if (b.getAttribute('role') === 'button') b.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); show(b.dataset.go); } });
+    });
     $('page').querySelectorAll('[data-baby]').forEach((b) => b.addEventListener('click', () => {
       fam.babyId = b.dataset.baby;
       $('page').querySelectorAll('[data-baby]').forEach((x) => x.setAttribute('aria-checked', String(x === b)));
@@ -809,8 +828,8 @@ Type DELETE to confirm.`);
   // ---------- Loading ----------
   async function load() {
     try {
-      const [o, f, l, h] = await Promise.all([call('/overview'), call('/families'), call('/log'), call('/health')]);
-      data.overview = o; data.families = f.families; data.log = l.log; data.healthFlags = healthFlags(h.babies);
+      const [o, f, l, h, n] = await Promise.all([call('/overview'), call('/families'), call('/log'), call('/health'), call('/nurses')]);
+      data.overview = o; data.families = f.families; data.log = l.log; data.healthFlags = healthFlags(h.babies); data.nurses = n.nurses;
       recordsCache.clear();
       bell();
       show(page);

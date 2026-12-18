@@ -845,6 +845,12 @@ test('admin dashboard: only admin-role accounts log in; families, follow-ups, co
     assert.equal(o.status, 200, JSON.stringify(o.body));
     for (const k of ['appUsers', 'families', 'babies']) assert.equal(typeof o.body.totals[k], 'number', k);
 
+    // The Nurses page: approved nurses with the families they can see.
+    const nl = await call('GET', '/admin/api/nurses', { token });
+    assert.equal(nl.status, 200, JSON.stringify(nl.body));
+    assert.ok(nl.body.nurses.some((n) => n.name === 'Test User' && n.families.some((x) => x.id === famId)), JSON.stringify(nl.body));
+    assert.equal((await call('GET', '/admin/api/nurses', { token: ntoken })).status, 403);
+
     const f = await call('GET', '/admin/api/families', { token });
     const fam = f.body.families.find((x) => x.id === famId);
     assert.match(fam.code, /^CW-C-\d{4,}$/);
