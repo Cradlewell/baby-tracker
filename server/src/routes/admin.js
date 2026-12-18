@@ -265,6 +265,16 @@ adminRouter.get('/nurses', async (_req, res) => {
   });
 });
 
+// Delete a nurse's account permanently. Their access to families and their sessions go with it
+// (ON DELETE CASCADE); families and records stay. Only nurse accounts, never parents or admins.
+adminRouter.post('/nurses/:id/delete', async (req, res) => {
+  if (req.body?.confirm !== 'DELETE') throw badRequest('confirm_required', 'Type DELETE to confirm.');
+  const [{ rows: [nurse] }] = await authDb.query("DELETE FROM users WHERE id = ? AND role = 'nurse' RETURNING full_name, email", [Number(req.params.id)]);
+  if (!nurse) throw notFound('nurse_not_found', 'This nurse no longer exists. Refresh the page.');
+  await logAction(req, 'nurse_deleted', who(nurse));
+  res.json({ deleted: true });
+});
+
 // The activity log, newest first (the last 500 actions).
 adminRouter.get('/log', async (_req, res) => {
   const [rows] = await clientsDb.query('SELECT id, admin_name, action, detail, created_at FROM admin_actions ORDER BY created_at DESC, id DESC LIMIT 500');

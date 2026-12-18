@@ -102,9 +102,9 @@
   $('sideLogout').addEventListener('click', logout);
 
   // ---------- Data ----------
-  const data = { overview: null, families: null, log: null, healthFlags: null };
+  const data = { overview: null, families: null, healthFlags: null };
   let page = 'overview';
-  const TITLES = { overview: 'Overview', clients: 'Families', nurses: 'Nurses', family: 'Family', log: 'Activity log' };
+  const TITLES = { overview: 'Overview', clients: 'Families', nurses: 'Nurses', family: 'Family' };
 
   function bell() {
     const a = data.overview?.alerts;
@@ -302,25 +302,10 @@
         ['Phone number', (r) => r.phone, (r) => esc(phone(r.phone))],
         ['Joined', (r) => r.joined || '', (r) => esc(fmtDay(r.joined))],
         ['Families assigned', (r) => r.families.length, (r) => (r.families.length ? `<span class="wrap">${esc(r.families.map((x) => x.name).join(', '))}</span>` : '<span class="dim">None yet</span>')],
+        ['', null, (r) => `<button class="btn sm bad" type="button" data-delnurse="${r.id}" data-name="${esc(r.name)}">Delete</button>`, 'c'],
       ],
       sort: [2, 'desc'],
     },
-    log: {
-      title: 'All actions', search: 'Search admin, action, nurse or family…', noun: ['action', 'actions'],
-      rows: () => data.log,
-      text: (r) => [r.by, ACTION_LABEL[r.action] || r.action, r.detail],
-      cols: [
-        ['When', (r) => r.at || '', (r) => `<span class="name">${esc(fmtDay(r.at))} ${esc(new Date(r.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' }))}</span><span class="code">${esc(ago(r.at))}</span>`],
-        ['Admin', (r) => r.by],
-        ['Action', (r) => ACTION_LABEL[r.action] || r.action],
-        ['Details', (r) => r.detail, (r) => `<span class="wrap">${esc(r.detail)}</span>`],
-      ],
-      sort: [0, 'desc'],
-    },
-  };
-  const ACTION_LABEL = {
-    nurse_approved: 'Approved nurse', nurse_rejected: 'Rejected nurse', family_contacted: 'Marked contacted',
-    family_contact_undone: 'Undid contacted', family_deleted: 'Deleted family',
   };
 
   // Nurses who signed up in the app and wait for approval. Hidden when nobody is waiting.
@@ -422,6 +407,7 @@
       tr.addEventListener('click', go);
       tr.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
     });
+    el.querySelectorAll('[data-delnurse]').forEach((b) => b.addEventListener('click', () => deleteNurse(b)));
     const all = t.total?.() ?? rows.length;
     $('listFoot').textContent = `Showing ${shown.length} of ${all} ${all === 1 ? t.noun[0] : t.noun[1]}`;
   }
@@ -473,10 +459,6 @@
     nurses() {
       if (!data.nurses) return loading();
       return `${head('Nurses', 'Approved nurses and the families they can see.')}${listCard('nurses')}`;
-    },
-    log() {
-      if (!data.log) return loading();
-      return `${head('Activity log', 'Every change made in this dashboard: who, what and when.')}${listCard('log')}`;
     },
     family: () => familyPage(),
   };
@@ -825,11 +807,26 @@ Type DELETE to confirm.`);
     } catch (err) { alert(err.message); b.disabled = false; }
   }
 
+  async function deleteNurse(b) {
+    const typed = prompt(`Delete nurse ${b.dataset.name} permanently?
+
+Their account is deleted and they lose access to every family. Families and records stay. This can't be undone.
+
+Type DELETE to confirm.`);
+    if (typed === null) return;
+    if (typed.trim() !== 'DELETE') { alert('Not deleted: you have to type DELETE.'); return; }
+    b.disabled = true;
+    try {
+      await call(`/nurses/${b.dataset.delnurse}/delete`, { method: 'POST', body: { confirm: 'DELETE' } });
+      await load();
+    } catch (err) { alert(err.message); b.disabled = false; }
+  }
+
   // ---------- Loading ----------
   async function load() {
     try {
-      const [o, f, l, h, n] = await Promise.all([call('/overview'), call('/families'), call('/log'), call('/health'), call('/nurses')]);
-      data.overview = o; data.families = f.families; data.log = l.log; data.healthFlags = healthFlags(h.babies); data.nurses = n.nurses;
+      const [o, f, h, n] = await Promise.all([call('/overview'), call('/families'), call('/health'), call('/nurses')]);
+      data.overview = o; data.families = f.families; data.healthFlags = healthFlags(h.babies); data.nurses = n.nurses;
       recordsCache.clear();
       bell();
       show(page);

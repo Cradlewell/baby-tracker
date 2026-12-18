@@ -933,6 +933,18 @@ test('admin dashboard: only admin-role accounts log in; families, follow-ups, co
     const parentEmail = /\(([^()]+@example\.com)\)$/.exec(delLog.detail)[1];
     assert.equal((await authDb.query('SELECT 1 FROM users WHERE email = ?', [parentEmail]))[0].length, 0);
 
+    // Delete a nurse: only with DELETE typed, only by an admin; their login stops working.
+    const [[nurseRow]] = await authDb.query('SELECT id FROM users WHERE email = ?', [nurseEmail]);
+    assert.equal((await call('POST', `/admin/api/nurses/${nurseRow.id}/delete`, { token, body: {} })).body.error.code, 'confirm_required');
+    assert.equal((await call('POST', `/admin/api/nurses/${nurseRow.id}/delete`, { token: ntoken, body: { confirm: 'DELETE' } })).status, 403, 'nurses cannot');
+    const [[adminRow]] = await authDb.query("SELECT id FROM users WHERE role = 'admin' LIMIT 1");
+    assert.equal((await call('POST', `/admin/api/nurses/${adminRow.id}/delete`, { token, body: { confirm: 'DELETE' } })).status, 404, 'only nurse accounts');
+    const nd2 = await call('POST', `/admin/api/nurses/${nurseRow.id}/delete`, { token, body: { confirm: 'DELETE' } });
+    assert.equal(nd2.status, 200, JSON.stringify(nd2.body));
+    assert.equal((await authDb.query('SELECT 1 FROM users WHERE id = ?', [nurseRow.id]))[0].length, 0);
+    assert.equal((await call('GET', '/data/babies', { token: ntoken })).status, 401);
+    assert.ok(!(await call('GET', '/admin/api/nurses', { token })).body.nurses.some((n) => n.id === Number(nurseRow.id)));
+
   } finally {
   }
 });
