@@ -93,6 +93,7 @@
   function closePopovers() { setMe(false); setBell(false); setSide(false); }
   document.addEventListener('click', (e) => { if (!e.target.closest('.pop')) closePopovers(); });
   $('refresh').addEventListener('click', () => { closePopovers(); load(); });
+  $('sideRefresh').addEventListener('click', () => { closePopovers(); load(); });
   async function logout() {
     closePopovers();
     try { await call('/logout', { method: 'POST' }); } catch (_) { /* ends locally anyway */ }

@@ -101,6 +101,7 @@
   .iconbtn { width: 40px; height: 40px; border-radius: 8px; border: 0; background: none; display: grid; place-items: center; cursor: pointer; color: var(--muted); position: relative; transition: background-color .15s var(--ease), color .15s var(--ease); }
   .iconbtn:hover, .iconbtn[aria-expanded="true"] { background: var(--card); color: var(--text); }
   .dot { position: absolute; top: 9px; right: 10px; width: 8px; height: 8px; border-radius: 50%; background: var(--bad); border: 2px solid var(--bg); }
+  .top-me { display: none; } /* desktop: the sidebar's account menu has these */
   .mebtn { display: flex; gap: 8px; align-items: center; border: 0; background: none; padding: 4px 8px 4px 4px; border-radius: 999px; cursor: pointer; font-weight: 500; font-size: 14px; transition: background-color .15s var(--ease); }
   .mebtn:hover, .mebtn[aria-expanded="true"] { background: var(--card); }
   .mebtn .avatar { width: 32px; height: 32px; font-size: 13px; }
@@ -323,6 +324,7 @@
     .side-nav { flex-direction: row; flex: none; overflow-x: auto; padding: 6px 10px 10px; scrollbar-width: none; }
     .side-nav button { white-space: nowrap; padding: 8px 12px; font-size: 14.5px; }
     .side-pop { display: none; }
+    .top-me { display: block; } /* phone: the sidebar menu is hidden, so log out lives here */
     main { padding: 0 16px 32px; }
     .today span { display: none; }
   }
@@ -386,6 +388,7 @@
       <div class="pop side-pop">
         <div class="menu up" id="sideMenu" role="menu" hidden>
           <div class="who"><b id="sideMenuName">Admin</b><span id="sideMenuEmail"></span></div>
+          <button type="button" role="menuitem" id="sideRefresh"><svg class="icon"><use href="#i-refresh"/></svg>Refresh data</button>
           <button type="button" role="menuitem" id="sideLogout"><svg class="icon"><use href="#i-out"/></svg>Log out</button>
         </div>
         <button class="side-me" id="sideMeBtn" type="button" aria-haspopup="menu" aria-expanded="false">
@@ -405,7 +408,7 @@
           </button>
           <div class="menu" id="bellMenu" hidden></div>
         </div>
-        <div class="pop">
+        <div class="pop top-me">
           <button class="mebtn" id="meBtn" type="button" aria-haspopup="menu" aria-expanded="false">
             <span class="avatar" id="topAvatar">A</span><span class="nm" id="topName">Admin</span><svg class="icon"><use href="#i-chev"/></svg>
           </button>
